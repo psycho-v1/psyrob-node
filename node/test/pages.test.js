@@ -302,6 +302,9 @@ test('explorer pages: every route, 404s, pagination, escaping, banners, radar, n
       assert.equal(tx.code, 200);
       assert.ok(tx.body.toString().split('\r\n').length > 3, 'the address has transactions');
       assert.match(tx.body.toString(), /,1000,transfer,,success\r\n/, 'exact PSY amounts');
+      const me = hex(rich.addr).toLowerCase(), ex = server.explorer;
+      assert.deepEqual(await ex.addressTxs(me, 5000, 50_000), ex.recentTxs(5000, 50_000).filter((t) => t.from === me || t.to === me || t.contract === me),
+        'the yielding address scan finds the same transactions as a full scan');
       assert.equal((await fetchRaw('/api/account/' + hex(ngo.addr), '192.0.2.50')).code, 200);
       assert.equal((await fetchRaw('/api/account/nope', '192.0.2.50')).code, 404);
       assert.equal((await fetchRaw('/psy-tokens.css', '192.0.2.50')).code, 200);

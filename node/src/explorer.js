@@ -265,7 +265,7 @@ export class Explorer {
       const csvAddr = /^\/api\/address\/(0x[0-9a-fA-F]{40})\/txs\.csv$/.exec(p);
       if (csvAddr) {
         const me = csvAddr[1].toLowerCase();
-        const rows = this.recentTxs(5000, 50_000).filter((t) => t.from === me || t.to === me || t.contract === me);
+        const rows = await this.addressTxs(me, 5000, 50_000);
         return csv(`psyrob-${me}-transactions.csv`, [['chain_block', 'time_utc', 'transaction', 'from', 'to', 'contract_created', 'value_psy', 'kind', 'call', 'status'],
           ...rows.map((t) => [t.block, new Date(t.ts * 1000).toISOString(), t.hash, t.from, t.to ?? '', t.contract ?? '', weiText(t.value), t.kind, t.call ?? '', t.status ? 'success' : 'failed'])]);
       }
@@ -598,8 +598,9 @@ export class Explorer {
     return { number: e.chainHeight, hash: '0x' + e.hash, parentHash: e.selectedParent ? '0x' + e.selectedParent : null, miner: e.chainHeight === 0 ? null : h0x(e.header.miner), timestamp: e.header.timestamp, txCount: (e.accepted ?? []).length, merged };
   }
 
-  mapTx(cb, r, index) {
-    const tx = this.chain.dag.get(r.block).body.txs.find((t) => bytesToHex(t.hash) === bytesToHex(r.txHash));
+  mapTx(cb, r, index, found = null) {
+    const want = bytesToHex(r.txHash);
+    const tx = found ?? this.chain.dag.get(r.block).body.txs.find((t) => bytesToHex(t.hash) === want);
     return {
       hash: h0x(r.txHash), block: cb.chainHeight, index, ts: cb.header.timestamp, from: h0x(tx.from), to: tx.to.length ? h0x(tx.to) : null,
       contract: r.contractAddress ? h0x(r.contractAddress) : null, value: tx.value.toString(), psy: Number(tx.value / 10n ** 12n) / 1e6, valueText: psy(tx.value),
@@ -623,6 +624,43 @@ export class Explorer {
       (cb.receipts ?? []).forEach((r, i) => out.push(this.mapTx(cb, r, i)));
     }
     return out.slice(0, max);
+  }
+
+  /**
+   * The newest transactions (at most max, within the last maxBlocks chain blocks) sent from, to or creating the
+   * address `me` (lowercase 0x hex). Only matching receipts are mapped, and the scan yields to the event loop every
+   * 200 chain blocks, so a long scan (the CSV export walks 50,000 blocks) never stalls /health, RPC or mining. Results
+   * are cached per address until the tip moves, and concurrent requests for one address share a single scan.
+   */
+  addressTxs(me, max, maxBlocks) {
+    const c = this.chain, key = `${me}|${max}|${maxBlocks}`;
+    this.addrTxCache ??= new Map();
+    const hit = this.addrTxCache.get(key);
+    if (hit && hit.tip === c.tip.hash) return hit.promise;
+    const promise = (async () => {
+      const out = [], top = c.tip.chainHeight, bare = me.slice(2);
+      for (let h = top, n = 0; h > 0 && out.length < max && top - h < maxBlocks; h--, n++) {
+        if (n && n % 200 === 0) await new Promise((r) => setImmediate(r));
+        const cb = c.chain[h] && c.dag.get(c.chain[h]);
+        if (!cb?.receipts?.length) continue;
+        const byBlock = new Map(); // DAG block hash -> Map(tx hash hex -> tx), built only for blocks with receipts here
+        cb.receipts.forEach((r, i) => {
+          if (out.length >= max) return;
+          const bh = typeof r.block === 'string' ? r.block : bytesToHex(r.block);
+          let txs = byBlock.get(bh);
+          if (!txs) byBlock.set(bh, (txs = new Map(c.dag.get(r.block).body.txs.map((t) => [bytesToHex(t.hash), t]))));
+          const tx = txs.get(bytesToHex(r.txHash));
+          if (!tx) return;
+          if (bytesToHex(tx.from) === bare || (tx.to.length && bytesToHex(tx.to) === bare) || (r.contractAddress?.length && bytesToHex(r.contractAddress) === bare)) out.push(this.mapTx(cb, r, i, tx));
+        });
+      }
+      return out;
+    })();
+    this.addrTxCache.delete(key);
+    this.addrTxCache.set(key, { tip: c.tip.hash, promise });
+    while (this.addrTxCache.size > 256) this.addrTxCache.delete(this.addrTxCache.keys().next().value);
+    promise.catch(() => this.addrTxCache.get(key)?.promise === promise && this.addrTxCache.delete(key));
+    return promise;
   }
 
   /** Front-page figures (also sent with /api/map, in the same order, so the page updates them in place). */
@@ -864,7 +902,7 @@ export class Explorer {
       locked: await read('VoteEscrow', 'locked', [ref]),
     }));
     const me = ref.toLowerCase();
-    const txs = this.recentTxs(500, 5000).filter((t) => t.from === me || t.to === me).slice(0, 50);
+    const txs = (await this.addressTxs(me, 50, 5000)).filter((t) => t.from === me || t.to === me);
     // address poisoning: zero-value and dust transfers sent to this address by others are folded away, and addresses
     // that share their first and last four characters with another one in the list are marked
     const dust = (t) => t.to === me && t.from !== me && t.kind === 'transfer' && BigInt(t.value) < 10n ** 14n;
@@ -884,7 +922,7 @@ export class Explorer {
       (lookalike.size ? `<div class="warn">${T('Some addresses below look alike: they share the first and last characters. Scammers send small transfers from such addresses so that you copy the wrong one from your history. Always compare the whole address.')}</div>` : '') +
       this.txTable(shown, this.now(), { lookalike }) +
       (hidden.length ? `<details class="mt-2"><summary>${T('{n} zero-value or tiny incoming transfers hidden', { n: num(hidden.length) })}</summary><p class="muted small">${T('Transfers of almost nothing from unknown addresses are a common trick to plant a look-alike address in your history. Never copy an address from them.')}</p>${this.txTable(hidden, this.now(), { lookalike })}</details>` : '') +
-      `<p class="mt-2"><a href="/api/address/${esc(me)}/txs.csv" download>${T('Download these transactions (CSV)')}</a></p>` +
+      `<p class="mt-2"><a href="/api/address/${esc(me)}/txs.csv" rel="nofollow" download>${T('Download these transactions (CSV)')}</a></p>` +
       await this.addressTokens(me) + this.addressRewards(me), '');
   }
 
