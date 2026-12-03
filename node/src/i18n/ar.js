@@ -1561,4 +1561,10 @@ export default {
   "same legal registration as another record": "التسجيل القانوني نفسه لسجل آخر",
   "Another record claims the same legal registration: {list}. A registration belongs to one organisation, so at most one of these records is genuine: compare the dossiers and, if one is false, challenge it.": "سجل آخر يدّعي التسجيل القانوني نفسه: {list}. التسجيل يخص منظمة واحدة فقط، لذا سجل واحد على الأكثر من هذه السجلات حقيقي: قارن الملفات، وإن كان أحدها زائفًا فاعترض عليه.",
   "Other records with this name: {list}. NGOs often share a name (for example national branches of one international NGO): tell them apart by country and legal registration.": "سجلات أخرى بهذا الاسم: {list}. كثيرًا ما تتشارك المنظمات غير الحكومية الاسم نفسه (مثل الفروع الوطنية لمنظمة دولية واحدة): ميّز بينها بالبلد والتسجيل القانوني.",
+  "verified": "تم التحقق",
+  "different": "مختلف",
+  "matches SHA256SUMS.txt of the GitHub release {r}": "يطابق SHA256SUMS.txt للإصدار {r} على GitHub",
+  "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "لا يطابق SHA256SUMS.txt للإصدار {r} على GitHub: لا تثبّت هذا التحديث حتى يُشرح الفرق",
+  "there is no GitHub release {r} yet": "لا يوجد إصدار {r} على GitHub بعد",
+  "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "تعذّر الوصول إلى GitHub؛ قارنه يدويًا مع SHA256SUMS.txt للإصدار {r}",
 };

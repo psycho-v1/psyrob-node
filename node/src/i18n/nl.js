@@ -1561,4 +1561,10 @@ export default {
   "same legal registration as another record": "zelfde wettelijke registratie als een ander record",
   "Another record claims the same legal registration: {list}. A registration belongs to one organisation, so at most one of these records is genuine: compare the dossiers and, if one is false, challenge it.": "Een ander record claimt dezelfde wettelijke registratie: {list}. Een registratie hoort bij één organisatie, dus hoogstens één van deze records is echt: vergelijk de dossiers en betwist een vals record.",
   "Other records with this name: {list}. NGOs often share a name (for example national branches of one international NGO): tell them apart by country and legal registration.": "Andere records met deze naam: {list}. Ngo’s delen vaak een naam (bijvoorbeeld nationale afdelingen van één internationale ngo): onderscheid ze op land en wettelijke registratie.",
+  "verified": "gecontroleerd",
+  "different": "afwijkend",
+  "matches SHA256SUMS.txt of the GitHub release {r}": "komt overeen met SHA256SUMS.txt van de GitHub-release {r}",
+  "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "komt niet overeen met SHA256SUMS.txt van de GitHub-release {r}: installeer deze update pas als het verschil is verklaard",
+  "there is no GitHub release {r} yet": "er is nog geen GitHub-release {r}",
+  "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "GitHub was niet bereikbaar; vergelijk het zelf met SHA256SUMS.txt van release {r}",
 };

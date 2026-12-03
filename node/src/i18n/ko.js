@@ -1561,4 +1561,10 @@ export default {
   "same legal registration as another record": "다른 기록과 같은 법적 등록",
   "Another record claims the same legal registration: {list}. A registration belongs to one organisation, so at most one of these records is genuine: compare the dossiers and, if one is false, challenge it.": "다른 기록이 같은 법적 등록을 주장합니다: {list}. 등록은 한 단체에만 속하므로 이 기록 중 진짜는 최대 하나입니다: 서류를 비교하고, 하나가 거짓이면 이의를 제기하세요.",
   "Other records with this name: {list}. NGOs often share a name (for example national branches of one international NGO): tell them apart by country and legal registration.": "이 이름을 가진 다른 기록: {list}. NGO는 이름을 공유하는 경우가 많습니다(예: 한 국제 NGO의 각국 지부): 국가와 법적 등록으로 구별하세요.",
+  "verified": "확인됨",
+  "different": "불일치",
+  "matches SHA256SUMS.txt of the GitHub release {r}": "GitHub 릴리스 {r}의 SHA256SUMS.txt와 일치",
+  "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "GitHub 릴리스 {r}의 SHA256SUMS.txt와 일치하지 않음: 차이가 설명될 때까지 이 업데이트를 설치하지 마세요",
+  "there is no GitHub release {r} yet": "GitHub에 아직 릴리스 {r}이(가) 없음",
+  "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "GitHub에 연결할 수 없음; 릴리스 {r}의 SHA256SUMS.txt와 직접 비교하세요",
 };

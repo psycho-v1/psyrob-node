@@ -1561,4 +1561,10 @@ export default {
   "same legal registration as another record": "与另一条记录的法律注册相同",
   "Another record claims the same legal registration: {list}. A registration belongs to one organisation, so at most one of these records is genuine: compare the dossiers and, if one is false, challenge it.": "另一条记录声称拥有相同的法律注册：{list}。一个注册只属于一个组织，因此这些记录中最多只有一条是真实的：请比较档案，如有虚假记录请提出质疑。",
   "Other records with this name: {list}. NGOs often share a name (for example national branches of one international NGO): tell them apart by country and legal registration.": "使用此名称的其他记录：{list}。NGO 经常同名（例如同一国际 NGO 的各国分支）：请按国家和法律注册加以区分。",
+  "verified": "已验证",
+  "different": "不一致",
+  "matches SHA256SUMS.txt of the GitHub release {r}": "与 GitHub 发布版 {r} 的 SHA256SUMS.txt 一致",
+  "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "与 GitHub 发布版 {r} 的 SHA256SUMS.txt 不一致：在差异得到解释之前不要安装此更新",
+  "there is no GitHub release {r} yet": "GitHub 上还没有发布版 {r}",
+  "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "无法连接 GitHub；请手动与发布版 {r} 的 SHA256SUMS.txt 比对",
 };

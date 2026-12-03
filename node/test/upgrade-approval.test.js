@@ -82,6 +82,27 @@ test('node update: two council keys approve on /upgrade/<id>; 7 days later the n
   assert.match(html, /data-c="DevCouncil" data-f="propose"/, 'the first key signs from the page');
   assert.match(await page('/upgrade/1'), /can approve only the next step above protocol 10\.0\.0 \(10\.1\.0 or 10\.0\.1\)/);
   assert.match(await page('/upgrade'), /cheaper state roots/);
+  // the release hash against SHA256SUMS.txt of the GitHub release named in "Release:" (only the public network looks
+  // there; here a stand-in answers, so the test never goes online)
+  assert.doesNotMatch(html, /GitHub release/, 'no GitHub check on a test network');
+  const relHash = hex(keccak256(Uint8Array.of(7)));
+  const asked = [];
+  ex.releaseChecks = true;
+  for (const [answer, re] of [
+    [relHash, /st on">verified<\/span> matches SHA256SUMS\.txt of the GitHub release <a href="https:\/\/github\.com\/psycho-v1\/psyrob-node\/releases\/tag\/v11\.1\.0"/],
+    ['0x' + '11'.repeat(32), /st off">different<\/span> does not match SHA256SUMS\.txt of the GitHub release [^]*do not install this update/],
+    [null, /there is no GitHub release <a[^>]*>v11\.1\.0<\/a> yet/],
+    [new Error('offline'), /GitHub could not be reached; compare it by hand/]]) {
+    ex.ghSums = new Map();
+    ex.fetchReleaseSums = async (r) => { asked.push(r); if (answer instanceof Error) throw answer; return answer; };
+    assert.match(await page('/upgrade/0'), re);
+    assert.match(await page('/upgrades'), re, 'the council page shows the same check');
+  }
+  assert.deepEqual([...new Set(asked)], ['11.1.0'], 'only the release named in the plan is looked up');
+  asked.length = 0; ex.ghSums = new Map(); ex.fetchReleaseSums = async (r) => { asked.push(r); return relHash; };
+  await page('/upgrade/0'); await page('/upgrade/0'); await page('/upgrades');
+  assert.equal(asked.length, 1, 'an answer is kept in memory');
+  ex.releaseChecks = false;
   assert.doesNotMatch(await page("/"), /class="im-banner"/, 'a submission alone raises no banner (anyone can submit)');
 
   // 2. first council key signs

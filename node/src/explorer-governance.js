@@ -31,6 +31,55 @@ export function installV8Pages(Explorer, H) {
   const targetName = (a) => T(PAUSABLE.find(([, x]) => x === String(a).toLowerCase())?.[0] ?? short(a));
   const ago = (t, now) => { const d = Number(t) - now; const h = Math.round(Math.abs(d) / 3600); return d > 0 ? (h < 48 ? T('in {n} h', { n: h }) : T('in {n} days', { n: Math.round(h / 24) })) : T('reached'); };
 
+  // A node update plan names a release hash: the SHA-256 of that release's SHA256SUMS.txt. The page compares it with
+  // the SHA256SUMS.txt this node serves (its /downloads may serve other programs, such as the PSYROB Suite) and with
+  // the one published on GitHub for the release in the plan's "Release:" line. Only the public network looks on
+  // GitHub (releaseChecks); each answer is kept in memory, a failed lookup is retried after 10 minutes.
+  const GITHUB = 'https://github.com/psycho-v1/psyrob-node';
+  P.ownReleaseHash = function () {
+    try { const dir = this.downloads?.dir; return dir ? '0x' + createHash('sha256').update(fs.readFileSync(path.join(dir, 'SHA256SUMS.txt'))).digest('hex') : null; } catch { return null; }
+  };
+  /** SHA-256 of SHA256SUMS.txt of GitHub release v<release>, null when GitHub has no such release; throws when unreachable. */
+  P.fetchReleaseSums = async function (release) {
+    const r = await fetch(`${GITHUB}/releases/download/v${release}/SHA256SUMS.txt`, { signal: AbortSignal.timeout(8000), redirect: 'follow' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 65536) throw new Error('not a checksum list');
+    return '0x' + createHash('sha256').update(buf).digest('hex');
+  };
+  /** { state: 'match' | 'differs' | 'missing' | 'unreachable', release, url } for a plan, or null when not checked. */
+  P.releaseCheck = async function (release, hash) {
+    if (!(this.releaseChecks ?? Number(this.p.chainId) === 87870) || !/^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(String(release ?? ''))) return null;
+    this.ghSums ??= new Map();
+    let e = this.ghSums.get(release);
+    if (!e || (e.failed && Date.now() - e.at > 600_000)) {
+      if (this.ghSums.size >= 200) this.ghSums.clear(); // anyone can submit plans: keep the memory bounded
+      const x = { at: Date.now(), done: false };
+      x.promise = this.fetchReleaseSums(release).then((h) => { x.hash = h; x.done = true; }, () => { x.failed = true; x.done = true; });
+      this.ghSums.set(release, x);
+      e = x;
+    }
+    if (!e.done) await Promise.race([e.promise, new Promise((r) => setTimeout(r, 4000).unref?.())]);
+    const url = `${GITHUB}/releases/tag/v${release}`;
+    if (!e.done || e.failed) return { state: 'unreachable', release, url };
+    if (e.hash === null) return { state: 'missing', release, url };
+    return { state: e.hash === String(hash).toLowerCase() ? 'match' : 'differs', release, url };
+  };
+  /** The lines under a plan's release hash: this node's downloads (only when they match) and the GitHub release. */
+  const releaseNotes = (own, chk, hash) => {
+    const out = [];
+    if (own && own === String(hash).toLowerCase()) out.push(T('matches this node\'s downloads'));
+    if (chk) {
+      const r = `<a href="${esc(chk.url)}" rel="noopener">v${esc(chk.release)}</a>`;
+      if (chk.state === 'match') out.push(`${badge('verified', true)} ${T('matches SHA256SUMS.txt of the GitHub release {r}', { r })}`);
+      else if (chk.state === 'differs') out.push(`${badge('different')} ${T('does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained', { r })}`);
+      else if (chk.state === 'missing') out.push(T('there is no GitHub release {r} yet', { r }));
+      else out.push(T('GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}', { r }));
+    } else if (own && own !== String(hash).toLowerCase()) out.push(T('not the downloads this node serves'));
+    return out;
+  };
+
   /** Council, registry and pause state at the tip, cached per tip. */
   /** The contracts an emergency pause can name, [name, address] (the proposal builder offers the same list). */
   P.pausableTargets = function () { return PAUSABLE; };
@@ -114,12 +163,14 @@ export function installV8Pages(Explorer, H) {
       return `<tr><td>${id}</td><td>${esc(T(ACTION_KIND[k] ?? '?'))}</td><td>${what}</td><td>${T('seats {list}', { list: approvals })}</td><td>${esc(T(ACTION_STATE[Number(a.state)] ?? '?'))}${Number(a.state) === 1 ? `<div class="muted">${T('executable {t}', { t: esc(when(a.eta)) })}</div>` : ''}</td></tr>`;
     });
     // the SHA-256 of the SHA256SUMS.txt this node serves, to compare with node update plans
-    const ownRelease = (() => { try { const dir = this.downloads?.dir; return dir ? '0x' + createHash('sha256').update(fs.readFileSync(path.join(dir, 'SHA256SUMS.txt'))).digest('hex') : null; } catch { return null; } })();
+    const own = this.ownReleaseHash(), evs = this.events();
+    const checks = new Map(await Promise.all(d.plans.filter(({ p }) => Number(p.kind) === 1)
+      .map(async ({ id, p }) => [id, await this.releaseCheck(this.parsePlanText(evs.plans.get(id)?.description).release, p.releaseHash)])));
     const plans = d.plans.map(({ id, p }) => {
       const st = Number(p.state);
       const what = Number(p.kind) === 0
         ? T('replace {name} with the code at {addr}', { name: `<b>${esc(T(this.labels.get(String(p.target).slice(2).toLowerCase()) ?? short(p.target)))}</b>`, addr: this.addr(p.impl) }) + `<div class="muted">${T('code hash {h}', { h: `<code>${esc(short(p.codeHash))}</code>` })}</div>`
-        : T('node {v}', { v: `<b><a href="/upgrade/${id}">${esc(versionText(Number(p.version)))}</a></b>` }) + `<div class="muted">SHA256SUMS.txt <code>${esc(short(p.releaseHash))}</code>${ownRelease ? ' · ' + (ownRelease === String(p.releaseHash).toLowerCase() ? T('matches this node\'s downloads') : T('not the downloads this node serves')) : ''}</div>`;
+        : T('node {v}', { v: `<b><a href="/upgrade/${id}">${esc(versionText(Number(p.version)))}</a></b>` }) + `<div class="muted">SHA256SUMS.txt <code>${esc(short(p.releaseHash))}</code>${releaseNotes(own, checks.get(id), p.releaseHash).map((x) => ' · ' + x).join('')}</div>`;
       return `<tr><td>${Number(p.kind) === 1 ? `<a href="/upgrade/${id}">${id}</a>` : id}</td><td>${what}<div class="muted">${T('commit {c} · submitted by {a}', { c: `<code>${esc(String(p.commit).slice(0, 12))}</code>`, a: this.addr(p.submitter) })}</div></td>` +
         `<td>${esc(T(PLAN_STATE[st] ?? '?'))}${st === 1 ? `<div class="muted">${T('takes effect {t} ({ago})', { t: esc(when(p.eta)), ago: esc(ago(p.eta, now)) })}</div>` : ''}${st === 2 ? `<div class="muted">${esc(when(p.activatedAt))}</div>` : ''}</td>` +
         `<td>${st >= 1 && st !== 3 ? esc(p.byDao ? T('DAO vote') : T('dev council')) : '–'}</td></tr>`;
@@ -265,14 +316,14 @@ export function installV8Pages(Explorer, H) {
       act = `<div class="panel mt-3"><h2 class="h5">${T('Stop this update')}</h2><p class="muted small">${T('A cancellation needs two council keys as well. Until the update is in force the council can still cancel it.')}</p>` + this.walletBar() +
         this.rowTx('DevCouncil', 'propose', T('Propose to cancel (first key)'), [['uint', '1'], ['address', ZERO], ['bytes32', ZERO32], ['uint', String(id)]], { line: true }) + '</div>';
     }
-    const ownRelease = (() => { try { const dir = this.downloads?.dir; return dir ? '0x' + createHash('sha256').update(fs.readFileSync(path.join(dir, 'SHA256SUMS.txt'))).digest('hex') : null; } catch { return null; } })();
+    const notes = releaseNotes(this.ownReleaseHash(), node ? await this.releaseCheck(info.release, p.releaseHash) : null, p.releaseHash);
     const consensus = info.consensus === null ? `<span class="muted">${T('not stated in the description')}</span>` : info.consensus ? badge('yes: new consensus rules', true) : badge('no');
     const rows = [
       ['Plan', String(id)], ['Kind', node ? T('Node update') : T('Contract update')],
       ...(node ? [['Protocol version', `<b>${esc(versionText(Number(p.version)))}</b> <span class="muted">${T('(now required: {v})', { v: d.required ? esc(versionText(d.required)) : T('none yet') })}</span>`],
         ['Node release', info.release ? esc(info.release) : `<span class="muted">${T('not stated in the description')}</span>`], ['Consensus change', consensus]] : []),
       ['Git commit', `<code>${esc(commit)}</code> <a href="https://github.com/psycho-v1/psyrob-node/commit/${esc(commit.slice(2))}" rel="noopener">GitHub</a>`],
-      ...(node ? [['SHA-256 of SHA256SUMS.txt', `<code>${esc(String(p.releaseHash))}</code>${ownRelease ? '<div class="muted">' + (ownRelease === String(p.releaseHash).toLowerCase() ? T('matches this node\'s downloads') : T('not the downloads this node serves')) + '</div>' : ''}`]] : []),
+      ...(node ? [['SHA-256 of SHA256SUMS.txt', `<code>${esc(String(p.releaseHash))}</code>${notes.map((x) => `<div class="muted">${x}</div>`).join('')}`]] : []),
       ['Status', status],
     ];
     const text = desc === null ? `<p class="muted">${T('The description is not in this node\'s event index yet.')}</p>`

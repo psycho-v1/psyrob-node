@@ -52,7 +52,11 @@ patch. A larger jump needs a DAO vote (an Upgrade proposal), available once 60 N
      - …
      ```
    The description is published in the `Submitted` event and its keccak256 hash is stored in the plan; the page shows
-   whether the text matches.
+   whether the text matches. On the public network the page also fetches `SHA256SUMS.txt` of the GitHub release named
+   in `Release:` (tag `v<release>`) and shows whether its SHA-256 equals the plan's: "verified", "different" (do not
+   install), "no GitHub release yet", or "GitHub could not be reached" (compare by hand). With that check, this node's
+   own `/downloads` is only mentioned when it serves that very release, since it may serve other programs (the PSYROB
+   Suite).
 3. **Council signatures.** Each council member opens `/upgrade/<plan>`, checks the release (step "Check it yourself"
    on the page), connects the wallet holding their **council key** (not the Dev Account wallet) and presses:
    - the first: **Sign: start the approval** (DevCouncil `propose`, action "approve update", argument = plan number);

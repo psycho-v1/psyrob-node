@@ -1561,4 +1561,10 @@ export default {
   "same legal registration as another record": "та же юридическая регистрация, что у другой записи",
   "Another record claims the same legal registration: {list}. A registration belongs to one organisation, so at most one of these records is genuine: compare the dossiers and, if one is false, challenge it.": "Другая запись заявляет ту же юридическую регистрацию: {list}. Регистрация принадлежит одной организации, поэтому подлинной может быть не более одной из этих записей: сравните досье и оспорьте ложную.",
   "Other records with this name: {list}. NGOs often share a name (for example national branches of one international NGO): tell them apart by country and legal registration.": "Другие записи с этим именем: {list}. НКО часто носят одно имя (например, национальные отделения одной международной НКО): различайте их по стране и юридической регистрации.",
+  "verified": "проверено",
+  "different": "не совпадает",
+  "matches SHA256SUMS.txt of the GitHub release {r}": "совпадает с SHA256SUMS.txt релиза {r} на GitHub",
+  "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "не совпадает с SHA256SUMS.txt релиза {r} на GitHub: не устанавливайте это обновление, пока разница не объяснена",
+  "there is no GitHub release {r} yet": "релиза {r} на GitHub пока нет",
+  "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "GitHub недоступен; сравните вручную с SHA256SUMS.txt релиза {r}",
 };
