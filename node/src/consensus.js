@@ -53,6 +53,10 @@ const COLD_FIELDS = ['raw', 'body', 'receipts', 'accepted', 'skipped', 'systemRe
 
 const COLD_SKIP = new Set([...COLD_FIELDS, 'header', 'stateRoot', 'hashBytes']);
 
+/** Layout of start-up snapshots, archive records and cold records (snapshotState). Raise it whenever a release changes
+ *  what a block entry or a cold record holds: an older snapshot is then ignored and the node replays every block. */
+export const SNAPSHOT_FORMAT = 1;
+
 /** A block more than the hot depth below the tip: its bulky data is in the cold store (Chain._freeze). Its GHOSTDAG
  *  working data stays in memory until the block is far below the finality depth, where _pruneUndo drops it and its
  *  undo/redo records for good (assigning null shadows the cold getter). */
@@ -715,13 +719,124 @@ export class Chain {
     }
     const floor = this.tip.blueScore - this.p.finalityDepth - 2 * this.p.mergeDepth;
     if (floor <= 0 || floor <= this.prunedTo) return;
-    for (const e of this.dag.blocksInBlueScoreRange(this.prunedTo, floor - 1)) {
-      if (e === this.dag.genesis) continue;
-      if (this.cold && e.coldAt === undefined) this._freeze(e);
+    for (const e0 of this.dag.blocksInBlueScoreRange(this.prunedTo, floor - 1)) {
+      if (e0 === this.dag.genesis) continue;
+      if (this.cold && e0.coldAt === undefined) this._freeze(e0);
+      const e = this.dag.get(e0.hash); // _freeze puts a new object in the block's place
       e.undo = null; e.redo = null;
       e.blueAnticone = null; e.orderedMergeset = null;
+      // a pruned block never changes again (no new children, no reorganisation reaches it): its entry goes to the
+      // block archive, from which a restart loads it instead of re-executing it (audit F-08, snapshotState)
+      if (this.cold?.appendArchive) this.cold.appendArchive(this._archiveRecord(e));
     }
     this.prunedTo = floor;
+  }
+
+  // ---------------------------------------------------------------- start-up snapshots (audit F-08)
+  //
+  // A restart used to re-execute every stored block. Instead the node keeps
+  //   - the block archive (Store.appendArchive): the entry of every pruned block, appended once when it is pruned
+  //     (blocks below `prunedTo` never change again), with its "merged by" record and, for a chain block, its
+  //     accepted transactions; their bulky data stays in the cold store, which now persists across restarts;
+  //   - a snapshot (snapshotState, written every few chain blocks and on a clean stop): the state records at the tip,
+  //     the entries of every block not yet archived, their indexes and the chain's own counters.
+  // restoreSnapshot rebuilds the same Chain from both, checks the state root against the tip block, and the node then
+  // replays only the stored blocks after the snapshot. Nothing here is consensus: any doubt means a full replay.
+
+  /** An entry as plain data (v8-serialisable): a cold entry keeps only its header's scalar fields and its offset. */
+  _packEntry(e) {
+    const o = {};
+    for (const k of Object.keys(e)) if (k !== 'chainRef') o[k] = e[k];
+    if (e instanceof ColdBlock) {
+      const h = e.header;
+      o.header = { version: h.version, timestamp: h.timestamp, target: h.target, blueScore: h.blueScore, blueWork: h.blueWork, gasLimit: h.gasLimit, gasUsed: h.gasUsed, baseFee: h.baseFee, miner: h.miner };
+    }
+    return o;
+  }
+
+  _unpackEntry(o) {
+    if (o.coldAt === undefined) {
+      // state values are frozen records (StateView.set); deserialising drops that (as in _coldRecord)
+      for (const m of [o.undo, o.redo]) if (m) for (const v of m.values()) if (v) { for (const x of Object.values(v)) if (Array.isArray(x)) Object.freeze(x); Object.freeze(v); }
+      return o;
+    }
+    const c = new ColdBlock(this, o.coldAt);
+    for (const k of Object.keys(o)) if (k !== 'header' && k !== 'coldAt') c[k] = o[k];
+    let miner = this.minerBytes.get(bytesToHex(o.header.miner));
+    if (!miner) { miner = o.header.miner; this.minerBytes.set(bytesToHex(miner), miner); }
+    c.header = new ColdHeader(c, o.header, miner);
+    return c;
+  }
+
+  _archiveRecord(e) {
+    const onChain = this.chain[e.chainHeight] === e.hash;
+    return { e: this._packEntry(e), acc: this.acceptedBy.get(e.hash) ?? null, txs: onChain ? (e.accepted ?? []).map((t) => bytesToHex(t)) : null };
+  }
+
+  /** Everything restoreSnapshot needs besides the archive. Call inside the chain lock. */
+  snapshotState() {
+    if (!this.cold?.appendArchive) throw new Error('snapshots need a store with a block archive');
+    this.moveTo(this.tip.hash);
+    const g = this.dag.genesis, hot = [], hotSet = new Set([g.hash]);
+    for (const e of this.dag.blocks.values()) {
+      if (e === g || e.blueScore < this.prunedTo) continue;
+      hot.push(this._packEntry(e));
+      hotSet.add(e.hash);
+    }
+    const acc = [...hotSet].filter((h) => this.acceptedBy.has(h)).map((h) => [h, this.acceptedBy.get(h)]);
+    const txIdx = [...this.txIndex].filter(([, v]) => hotSet.has(v.block));
+    return {
+      format: SNAPSHOT_FORMAT, genesis: g.hash, tip: this.tip.hash, chainHeight: this.tip.chainHeight, stateRoot: bytesToHex(this.tip.stateRoot),
+      records: this.state.records(), hot, genesisChildren: [...g.children], tips: [...this.dag.tips], acc, txIdx,
+      prunedTo: this.prunedTo, frozenTo: this.frozenTo, finalCheckpoint: { ...this.finalCheckpoint }, certs: [...this.certs], upgradeRequired: this.upgradeRequired ?? null,
+    };
+  }
+
+  /** Rebuild this (new, genesis-only) chain from a snapshot and the archive records written before it. Throws on any
+   *  inconsistency; the chain is then unusable and the caller starts over with a full replay. */
+  restoreSnapshot(snap, archive) {
+    const g = this.dag.genesis;
+    if (snap.format !== SNAPSHOT_FORMAT) throw new Error(`snapshot format ${snap.format}, this node writes ${SNAPSHOT_FORMAT}`);
+    if (snap.genesis !== g.hash) throw new Error('snapshot of another genesis');
+    if (this.dag.blocks.size !== 1 || this.tip !== g) throw new Error('restoreSnapshot needs a new chain');
+    const add = (o) => {
+      const e = this._unpackEntry(o);
+      if (this.dag.blocks.has(e.hash)) throw new Error('block twice in the snapshot: ' + e.hash);
+      this.dag.blocks.set(e.hash, e);
+      this.dag.indexBlueScore(e);
+      return e;
+    };
+    for (const r of archive) {
+      const e = add(r.e);
+      if (e.blueScore >= snap.prunedTo) throw new Error('archived block above the pruning floor');
+      if (r.acc) this.acceptedBy.set(e.hash, r.acc);
+      if (r.txs) r.txs.forEach((t, index) => this.txIndex.set(t, { block: e.hash, index }));
+    }
+    for (const o of snap.hot) add(o);
+    for (const [h, v] of snap.acc) this.acceptedBy.set(h, v);
+    for (const [t, v] of snap.txIdx) this.txIndex.set(t, v);
+    for (const e of this.dag.blocks.values()) {
+      if (e === g) continue;
+      if (!e.parents.every((p) => this.dag.blocks.has(p)) || !this.dag.blocks.has(e.selectedParent)) throw new Error('snapshot block without its parents: ' + e.hash);
+    }
+    g.children = new Set(snap.genesisChildren);
+    this.dag.tips = new Set(snap.tips);
+    const tip = this.dag.get(snap.tip);
+    if (!tip || tip.chainHeight !== snap.chainHeight) throw new Error('snapshot tip missing');
+    this.chain = new Array(tip.chainHeight + 1);
+    for (let e = tip; e; e = e.selectedParent === null ? null : this.dag.get(e.selectedParent)) this.chain[e.chainHeight] = e.hash;
+    if (this.chain[0] !== g.hash) throw new Error('snapshot chain does not reach genesis');
+    this.state = new State();
+    this.state.importRecords(snap.records);
+    if (bytesToHex(this.state.root()) !== bytesToHex(tip.stateRoot) || bytesToHex(tip.stateRoot) !== snap.stateRoot) throw new Error('snapshot state root does not match the tip block');
+    this.stateAt = tip.hash;
+    this.tip = tip;
+    this.prunedTo = snap.prunedTo;
+    this.frozenTo = snap.frozenTo;
+    if (!this.dag.has(snap.finalCheckpoint.hash)) throw new Error('snapshot final checkpoint missing');
+    this.finalCheckpoint = { ...snap.finalCheckpoint };
+    this.certs = new Map(snap.certs);
+    if (snap.upgradeRequired !== null) this.upgradeRequired = snap.upgradeRequired;
   }
 
   _freeze(e) {

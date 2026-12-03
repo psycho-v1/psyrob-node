@@ -17,10 +17,13 @@ import { selfTest } from '../../common/pow.js';
 import { bytesToHex } from '../../common/bytes.js';
 import { NODE_VERSION, PROTOCOL_VERSION } from './params.js';
 
+/** Chain blocks between two start-up snapshots (about 30 minutes at one chain block every ~19 s). */
+export const SNAPSHOT_EVERY = 100;
+
 export class Node {
   /**
    * opts = { genesisFile, datadir, paramOverrides, p2pHost, p2pPort, seeds, advertise, httpHost, httpPort,
-   *          signerKey (bytes|null), log, rpcRate }
+   *          signerKey (bytes|null), log, rpcRate, fullReplay (ignore the snapshot), now (tests) }
    */
   constructor(opts) {
     this.opts = opts;
@@ -34,7 +37,7 @@ export class Node {
     const g = await loadGenesis(o.genesisFile, o.paramOverrides ?? {});
     this.params = g.params;
     this.store = new Store(o.datadir);
-    this.chain = new Chain(g.params, g, { cold: this.store, onEvent: (t, d) => this.onChainEvent(t, d) });
+    this.chain = this.newChain(g);
     this.mempool = new Mempool(g.params);
     this.log(`psyrob ${NODE_VERSION}: chain ${g.params.chainId}, genesis 0x${bytesToHex(g.hash)}`);
     // replay stored blocks (proof of work was checked before they were written)
@@ -52,14 +55,35 @@ export class Node {
     // with the progress, so the node never looks dead and nobody restarts it or deletes its data
     this.startup = { replayed: 0, of: raws.length, since: Date.now() };
     const standIn = o.httpPort === null || !raws.length ? null : await startingServer(this, g, o).catch(() => null);
+    // the latest snapshot (audit F-08): load it and replay only the blocks stored after it. Anything wrong with it
+    // (another format, a file that does not match, a state root that differs) means a full replay, as before
+    let from = 0;
+    const snap = raws.length && !o.fullReplay ? this.store.readSnapshot() : null;
+    if (snap) {
+      try {
+        const t0 = Date.now();
+        const archive = await this.store.resumeFrom(snap);
+        this.chain.restoreSnapshot(snap, archive);
+        from = snap.files.blocks;
+        ok = from;
+        this.systemCallFailures = snap.systemCallFailures ?? 0;
+        this.log(`loaded the snapshot at chain height ${snap.chainHeight} (${from} blocks) in ${((Date.now() - t0) / 1000).toFixed(1)} s; replaying the ${raws.length - from} blocks stored after it`);
+      } catch (e) {
+        this.log(`snapshot not used (${e.message}); replaying every stored block`);
+        this.chain = this.newChain(g);
+        from = 0;
+      }
+    } else if (raws.length) this.log(o.fullReplay ? 'full replay requested; replaying every stored block' : 'no snapshot yet; replaying every stored block');
+    if (!from) this.store.startFresh();
+    this.startup = { replayed: from, of: raws.length, since: Date.now() };
     // give the stand-in server a turn every ~50 ms (not every n blocks: late blocks are slower to apply), and log the
     // progress every 5,000 blocks, so an operator sees it in the journal and the progress page answers at once
     let turn = Date.now();
-    for (const raw of raws) {
+    for (const raw of raws.slice(from)) {
       try { const r = await this.chain.addBlock(raw, { trusted: true }); if (r.status === 'added') ok++; } catch (e) { this.log('stored block rejected: ' + e.message); }
       this.startup.replayed++;
       if (this.startup.replayed % 5000 === 0) {
-        const s = (Date.now() - this.startup.since) / 1000, left = (s / this.startup.replayed) * (raws.length - this.startup.replayed);
+        const s = (Date.now() - this.startup.since) / 1000, done = this.startup.replayed - from, left = (s / done) * (raws.length - this.startup.replayed);
         this.log(`replaying stored blocks: ${this.startup.replayed}/${raws.length} (${Math.floor((100 * this.startup.replayed) / raws.length)} %), about ${Math.ceil(left / 60)} min left`);
       }
       if (Date.now() - turn > 50) { await new Promise((r) => setImmediate(r)); turn = Date.now(); }
@@ -71,6 +95,8 @@ export class Node {
     }
     this.replaying = false;
     this.log(`replayed ${ok}/${raws.length} blocks; chain height ${this.chain.tip.chainHeight}, blue score ${this.chain.tip.blueScore}`);
+    // a snapshot right away, so the next start is quick even if this node is stopped before the next one is due
+    if (raws.length) await this.chain.exclusive(async () => this.writeSnapshot());
     this.p2p = new P2P({
       params: g.params, chain: this.chain, mempool: this.mempool, genesisHash: g.hash, listenHost: o.p2pHost, listenPort: o.p2pPort,
       seeds: o.seeds ?? [], store: this.store, advertise: o.advertise, log: (m) => this.log(m), delayMs: o.p2pDelayMs ?? 0, banLocal: o.banLocal ?? true,
@@ -89,6 +115,25 @@ export class Node {
     return this;
   }
 
+  newChain(g) {
+    return new Chain(g.params, g, { cold: this.store, now: this.opts.now, onEvent: (t, d) => this.onChainEvent(t, d) });
+  }
+
+  /** Write a start-up snapshot (audit F-08). Inside the chain lock; a failure is logged and the node goes on. */
+  writeSnapshot() {
+    if (this.replaying || !this.store || this.chain.tip === this.chain.dag.genesis) return;
+    try {
+      const t0 = Date.now();
+      const bytes = this.store.writeSnapshot({ ...this.chain.snapshotState(), systemCallFailures: this.systemCallFailures ?? 0 });
+      this.lastSnapshot = this.chain.tip.chainHeight;
+      this.lastSnapshotAt = Date.now();
+      const ms = Date.now() - t0;
+      if (ms > 2000) this.log(`snapshot at chain height ${this.lastSnapshot} took ${(ms / 1000).toFixed(1)} s (${Math.round(bytes / 1e6)} MB)`);
+    } catch (e) {
+      this.log('snapshot failed: ' + e.message);
+    }
+  }
+
   onChainEvent(type, d) {
     if (type === 'upgradeRequired') this.log(`UPGRADE REQUIRED: an approved node update is in force; this network now needs protocol ${d.version}. This node (${NODE_VERSION}, protocol ${PROTOCOL_VERSION}) stops following the chain until it is updated.`);
     if (type === 'systemCallFailed') {
@@ -100,6 +145,9 @@ export class Node {
       this.p2p?.announce(1, d.hash);
     }
     if (type === 'tip' && !this.replaying) {
+      // called inside the chain lock with the state at the new tip
+      // (and at most every 10 minutes, so a node syncing a long chain from its peers does not write one per second)
+      if (d.tip.chainHeight >= (this.lastSnapshot ?? 0) + SNAPSHOT_EVERY && Date.now() - (this.lastSnapshotAt ?? 0) >= 600_000) this.writeSnapshot();
       const lost = d.lost ?? [];
       this.chain.readAtTip((view, ctx) => {
         this.mempool.prune(view, ctx.timestamp);
@@ -158,6 +206,8 @@ export class Node {
   async stop() {
     this.powPool?.close();
     this.p2p?.stop();
+    // the last snapshot, so the next start replays nothing (systemd allows 20 s for the stop)
+    if (this.chain && !this.replaying && this.p2p) await this.chain.exclusive(async () => this.writeSnapshot()).catch(() => {});
     this.http?.closeAllConnections?.();
     await new Promise((r) => (this.http ? this.http.close(r) : r()));
     this.store?.close();

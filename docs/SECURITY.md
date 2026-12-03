@@ -105,9 +105,10 @@ Functions", CRYPTO 2018.
    challengers (docs/RISK_REVIEW.md 3.2).
 4. **CPU mining invites botnets** [botcoin14], [cryptominer19].
 5. **Bootstrap finality** rests on three keys that are, for now, on one server (DAG_SPEC.md section 9.1).
-6. **No historical state** (RPC answers state queries for the latest block only), and a restart replays the whole block
-   log (audit F-08). Old block data leaves memory and state roots are incremental (F-01), but start-up time still grows
-   with the chain (68,795 blocks took ~30 minutes on 10 November 2026); state snapshots are the planned fix.
+6. **No historical state** (RPC answers state queries for the latest block only). A restart used to replay the whole
+   block log (audit F-08: 269,204 blocks took 99 minutes on 3 December 2026); since 11.3.0 the node starts from its
+   latest snapshot and replays only the blocks stored after it (DAG_SPEC.md section 18, "Start and sync"). The first
+   start of 11.3.0, `--full-replay` and any snapshot that does not match still replay everything.
 7. **The BNB volunteer fund is not deployed.** Each committee handover must be relayed to BNB Chain by someone (any
    party can relay; the contract checks the signatures). The node signs fund transfer records but does not yet build or
    sign the committee handover (audit F-14): that signer must exist before the fund is deployed.
@@ -135,7 +136,7 @@ by protocol 10.1.0.
 | F-07 | Accepted testnet risk (owner decision) | Chain ID 87870 and the v10 keys are kept; the replay warning above and on every explorer page stays. |
 | F-09 | Accepted testnet risk (owner decision) | The 2-of-3 dev council approves node updates and can pause until the NGO handover, as specified. |
 | F-05 | Fixed in protocol 10.1.0, in force once the council's node update is | Mergeset budget 10 M gas and four precompiles repriced (DAG_SPEC.md 5.1): the worst full mergeset 17 s -> 2.4 s; until the update is in force only the template policy of 11.1.0 applies. |
-| F-08 | Future work | State snapshots are a larger change that must be proven to give the same state roots; until then every start replays the block log (section 4.6). |
+| F-08 | Fixed in 11.3.0 (node only, no consensus change) | Start-up snapshots: the state at the tip and the recent block entries every 100 chain blocks and on a clean stop, plus an append-only archive of pruned blocks; a start loads them, checks the state root against the tip block and the files against their SHA-256, and replays only later blocks. Anything that does not match means a full replay, as before. Tested against a full replay of the same data (node/test/snapshot.test.js). |
 | F-10 | Accepted testnet risk | One public node (explorer, RPC, seed); more independent operators are needed, not code. |
 | F-11 | Mitigated in the explorer | Names cannot be unique (genuine NGOs share names, for example national branches); the explorer lists namesakes with country and registration and warns when two records claim the same country and registration reference, and a false record is removed by a challenge (8.3). |
 | F-12 | Accepted testnet risk | A lapsed challenge refunds its bond, so one undecided challenge can delay an attestation by up to 14 days at no cost; changing `Attestation` is a contract update that needs a DAO vote (DAG_SPEC.md 18.3). |

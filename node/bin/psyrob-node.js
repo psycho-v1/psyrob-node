@@ -27,6 +27,8 @@
 //                           fund approvals; may be given more than once (one node holding several bootstrap keys)
 //   --template-gas <n>      gas of transactions in the blocks this node builds (default: the base-fee target; one
 //                           larger transaction may fill a block alone). A local policy, not a consensus rule
+//   --full-replay           ignore the start-up snapshot and re-execute every stored block (slow; for checks and after
+//                           a suspected data problem). The snapshot is written again afterwards
 //   --devnet <params.json>  parameter overrides for a local devnet (refused for the public chain IDs)
 //   --help
 
@@ -107,6 +109,7 @@ if (opt('prelaunch')) {
     signerKeys: argv.flatMap((a, i) => (a === '--signer-key' && argv[i + 1] ? [readKey(argv[i + 1])] : [])),
     banLocal: !flag('no-ban-local'),
     templateGasLimit: opt('template-gas') ? BigInt(opt('template-gas')) : null,
+    fullReplay: flag('full-replay'),
   });
 
   node.start().catch((e) => { console.error('start failed:', e.message); process.exit(1); });

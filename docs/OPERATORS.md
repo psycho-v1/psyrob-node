@@ -31,7 +31,11 @@ which ones each key signed in `<data folder>/signed-checkpoints.json` (the last 
 
 ## A node that is starting is not dead
 
-After a restart the node replays every stored block before it serves the chain. That takes minutes on a long chain.
+After a restart the node loads its latest snapshot (written every 100 chain blocks and when it stops) and replays the
+blocks stored after it: usually seconds to a few minutes. Without a usable snapshot (the first start of 11.3.0, a
+damaged file, or `--full-replay`) it replays every stored block, which takes over an hour on the public chain; the log
+says which it does. The snapshot files (`snapshot.dat`, `archive.dat`, `cold.dat`) are rebuilt from `blocks.dat` when
+needed: never copy them between machines or edit them, and back up `blocks.dat` and the JSON files.
 Meanwhile `/health` answers 503 with `"starting": true` and the progress, and every page says "The node is starting".
 Do not restart it, and do not delete its data: it is working. The watchdog leaves a starting node alone.
 A node that is still catching up with the network says so in `/health` (`"syncing"`) and refuses to hand out mining

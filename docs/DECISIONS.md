@@ -22,7 +22,7 @@ themselves are in `docs/dag/DAG_SPEC.md`.
 | The dev council, upgrades with public timelocks, the emergency pause | 15 October 2026 | DAG_SPEC.md section 17 and its sources there. |
 | The team's 12 % in three equal, immutable DevVesting contracts | 12 October 2026 | Three team members, each with an account of their own. |
 
-Not done, and why: an independent third-party audit (needed before a mainnet); incremental state roots and full pruning
-with snapshots (the cold store bounds memory, not disk or replay time); more public nodes (an operational task); a
+Not done, and why: an independent third-party audit (needed before a mainnet); full pruning of old block data (the cold
+store bounds memory, not disk; start-up snapshots, 11.3.0, bound the replay time); more public nodes (an operational task); a
 signed Windows executable (no certificate); a WebAssembly Argon2d without the 32 MiB wipe after each hash (needs a
 WebAssembly toolchain this server does not have).
