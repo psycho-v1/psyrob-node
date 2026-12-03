@@ -12,14 +12,19 @@ HEALTH_TIMEOUT=15
 STATE=/run/psyrob-watchdog.fails
 # A node that is replaying its stored blocks answers /health with 503 and "starting": true; it is left alone. Replay
 # time grows with the chain, so as a second guard: no check in the first 10 minutes, and after that no restart until the
-# node has logged "replayed ..." since it started, unless it has been starting for over 2 hours.
+# node has logged "replayed ..." since it started (plus REPLAY_GRACE), unless it has been starting for over 2 hours.
 START=$(systemctl show -p ActiveEnterTimestampMonotonic --value psyrob-node)
 NOW=$(awk '{printf "%d", $1 * 1000000}' /proc/uptime)
 if [ "${START:-0}" -gt 0 ] && [ $((NOW - START)) -lt 600000000 ]; then exit 0; fi
 PID=$(systemctl show -p MainPID --value psyrob-node)
-if [ "${PID:-0}" -gt 0 ] && [ $((NOW - START)) -lt 7200000000 ] \
-   && ! journalctl -q -o cat _PID="$PID" | grep -q ' replayed [0-9]*/[0-9]* blocks'; then
-  exit 0
+# Just after the replay the node catches up with its peers and with the requests that queued while it was down, and can
+# be too busy to answer /health for minutes; restarting it then only starts another replay of over an hour (a restart
+# loop on 3 December 2026). So no check either in the first REPLAY_GRACE seconds after the "replayed ..." line.
+REPLAY_GRACE=1200
+if [ "${PID:-0}" -gt 0 ]; then
+  REPLAYED=$(journalctl -q -o short-unix _PID="$PID" | grep ' replayed [0-9]*/[0-9]* blocks' | tail -n 1 | cut -d' ' -f1 | cut -d. -f1)
+  if [ -z "$REPLAYED" ] && [ $((NOW - START)) -lt 7200000000 ]; then exit 0; fi
+  if [ -n "$REPLAYED" ] && [ $(( $(date +%s) - REPLAYED )) -lt "$REPLAY_GRACE" ]; then exit 0; fi
 fi
 H=$(curl -s --max-time "$HEALTH_TIMEOUT" http://127.0.0.1:8787/health)
 # while replaying, the node answers 503 with "starting":true and its progress: alive, leave it alone
