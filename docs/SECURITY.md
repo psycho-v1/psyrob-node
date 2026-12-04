@@ -128,14 +128,14 @@ Functions", CRYPTO 2018.
 
 Fixed in 11.1.0: F-01 (incremental state root), F-03 (`eth_call` off the chain lock), F-04 (merge-depth check before
 GHOSTDAG), F-06 (per-peer requests), F-13 (test), I-4; F-05 is mitigated there by the template gas policy and fixed
-by protocol 10.1.0.
+by protocol 10.1.0 (node 11.2.0, in force since 17 November 2026). Fixed in 11.3.0: F-08 (start-up snapshots).
 
 | ID | Status | Reason |
 |---|---|---|
 | F-02 | Accepted testnet risk (owner decision) | The bootstrap finality, miner and release keys stay on one host for the testnet; they move to separate machines and holders before a mainnet. |
 | F-07 | Accepted testnet risk (owner decision) | Chain ID 87870 and the v10 keys are kept; the replay warning above and on every explorer page stays. |
 | F-09 | Accepted testnet risk (owner decision) | The 2-of-3 dev council approves node updates and can pause until the NGO handover, as specified. |
-| F-05 | Fixed in protocol 10.1.0, in force once the council's node update is | Mergeset budget 10 M gas and four precompiles repriced (DAG_SPEC.md 5.1): the worst full mergeset 17 s -> 2.4 s; until the update is in force only the template policy of 11.1.0 applies. |
+| F-05 | Fixed in protocol 10.1.0, in force since 17 November 2026 21:22 UTC (council node update, plan 0) | Mergeset budget 10 M gas and four precompiles repriced (DAG_SPEC.md 5.1): the worst full mergeset 17 s -> 2.4 s; before the update was in force only the template policy of 11.1.0 applied. |
 | F-08 | Fixed in 11.3.0 (node only, no consensus change) | Start-up snapshots: the state at the tip and the recent block entries every 100 chain blocks and on a clean stop, plus an append-only archive of pruned blocks; a start loads them, checks the state root against the tip block and the files against their SHA-256, and replays only later blocks. Anything that does not match means a full replay, as before. Tested against a full replay of the same data (node/test/snapshot.test.js). |
 | F-10 | Accepted testnet risk | One public node (explorer, RPC, seed); more independent operators are needed, not code. |
 | F-11 | Mitigated in the explorer | Names cannot be unique (genuine NGOs share names, for example national branches); the explorer lists namesakes with country and registration and warns when two records claim the same country and registration reference, and a false record is removed by a challenge (8.3). |
