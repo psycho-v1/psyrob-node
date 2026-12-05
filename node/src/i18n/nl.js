@@ -1572,4 +1572,5 @@ export default {
   "For Android 7, 8 and 9": "Voor Android 7, 8 en 9",
   "PSYROB Suite {v} for Android: wallet, voting and mining on your phone. Open the downloaded file and allow your browser to install apps when Android asks. The app tells you when a new version is published here.": "PSYROB Suite {v} voor Android: wallet, stemmen en minen op je telefoon. Open het gedownloade bestand en sta je browser toe apps te installeren als Android daarom vraagt. De app meldt het wanneer hier een nieuwe versie wordt gepubliceerd.",
   "Signed with the PSYROB Suite certificate, SHA-256 {c}.": "Ondertekend met het certificaat van PSYROB Suite, SHA-256 {c}.",
+  "Source code on GitHub": "Broncode op GitHub",
 };

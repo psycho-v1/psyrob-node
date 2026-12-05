@@ -725,7 +725,9 @@ export function installPages(Explorer, H) {
     const apkNew = apk('modern'), apkOld = apk('legacy');
     const androidCard = apkNew || apkOld
       ? `<div class="panel dl" id="android"><h3>${T('Android phones')}${m.android?.version ? ' · ' + esc(m.android.version) : ''}</h3>${button(apkNew ?? apkOld, apkNew ? T('Download for Android 10 and newer') : T('For Android 7, 8 and 9'))}` +
-        `<ul class="small mt-2 mb-0">${apkNew ? also(apkOld, T('For Android 7, 8 and 9')) : ''}</ul>` +
+        `<ul class="small mt-2 mb-0">${apkNew ? also(apkOld, T('For Android 7, 8 and 9')) : ''}` +
+        // the app's source code, when the manifest names its public repository
+        (/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(m.android?.source ?? '') ? `<li><a href="${esc(m.android.source)}" rel="noopener">${T('Source code on GitHub')}</a></li>` : '') + '</ul>' +
         `<p class="small muted mt-2 mb-0">${T('PSYROB Suite {v} for Android: wallet, voting and mining on your phone. Open the downloaded file and allow your browser to install apps when Android asks. The app tells you when a new version is published here.', { v: esc(m.android?.version ?? '') })}` +
         (/^[0-9a-f]{64}$/.test(m.android?.certSha256 ?? '') ? ` ${T('Signed with the PSYROB Suite certificate, SHA-256 {c}.', { c: `<code class="mono">${esc(m.android.certSha256)}</code>` })}` : '') + '</p></div>'
       : '';

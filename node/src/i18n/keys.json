@@ -934,6 +934,7 @@
 "Some addresses below look alike: they share the first and last characters. Scammers send small transfers from such addresses so that you copy the wrong one from your history. Always compare the whole address.",
 "Something went wrong",
 "Something went wrong: {why}",
+"Source code on GitHub",
 "Source hash",
 "Spend",
 "Spender",
