@@ -1567,4 +1567,9 @@ export default {
   "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "не совпадает с SHA256SUMS.txt релиза {r} на GitHub: не устанавливайте это обновление, пока разница не объяснена",
   "there is no GitHub release {r} yet": "релиза {r} на GitHub пока нет",
   "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "GitHub недоступен; сравните вручную с SHA256SUMS.txt релиза {r}",
+  "Android phones": "Телефоны Android",
+  "Download for Android 10 and newer": "Скачать для Android 10 и новее",
+  "For Android 7, 8 and 9": "Для Android 7, 8 и 9",
+  "PSYROB Suite {v} for Android: wallet, voting and mining on your phone. Open the downloaded file and allow your browser to install apps when Android asks. The app tells you when a new version is published here.": "PSYROB Suite {v} для Android: кошелёк, голосование и майнинг на вашем телефоне. Откройте скачанный файл и разрешите браузеру устанавливать приложения, когда Android спросит. Приложение сообщит, когда здесь будет опубликована новая версия.",
+  "Signed with the PSYROB Suite certificate, SHA-256 {c}.": "Подписано сертификатом PSYROB Suite, SHA-256 {c}.",
 };

@@ -720,6 +720,15 @@ export function installPages(Explorer, H) {
     const appImage = suite('Linux', 'x64', '.AppImage'), appImageArm = suite('Linux', 'arm64', '.AppImage');
     const tgz = suite('Linux', 'x64', '.tar.gz'), tgzArm = suite('Linux', 'arm64', '.tar.gz');
     const version = m?.suite?.version ?? null;
+    // PSYROB Suite for Android: its own version (manifest "android"), one APK for Android 10+ and one for Android 7-9
+    const apk = (flavor) => m?.files.find((f) => f.program === 'android' && f.flavor === flavor && f.name.endsWith('.apk')) ?? null;
+    const apkNew = apk('modern'), apkOld = apk('legacy');
+    const androidCard = apkNew || apkOld
+      ? `<div class="panel dl" id="android"><h3>${T('Android phones')}${m.android?.version ? ' · ' + esc(m.android.version) : ''}</h3>${button(apkNew ?? apkOld, apkNew ? T('Download for Android 10 and newer') : T('For Android 7, 8 and 9'))}` +
+        `<ul class="small mt-2 mb-0">${apkNew ? also(apkOld, T('For Android 7, 8 and 9')) : ''}</ul>` +
+        `<p class="small muted mt-2 mb-0">${T('PSYROB Suite {v} for Android: wallet, voting and mining on your phone. Open the downloaded file and allow your browser to install apps when Android asks. The app tells you when a new version is published here.', { v: esc(m.android?.version ?? '') })}` +
+        (/^[0-9a-f]{64}$/.test(m.android?.certSha256 ?? '') ? ` ${T('Signed with the PSYROB Suite certificate, SHA-256 {c}.', { c: `<code class="mono">${esc(m.android.certSha256)}</code>` })}` : '') + '</p></div>'
+      : '';
     const cards = m && (wSetup || deb || appImage)
       ? `<h2 class="h4 mt-3">PSYROB Suite${version ? ' ' + esc(version) : ''}</h2>` +
         `<p class="muted">${T('The node and the miner in one desktop app, in 11 languages. It mines through the public node until your own node is in sync, then through your node.')}</p>` +
@@ -727,6 +736,7 @@ export function installPages(Explorer, H) {
         `<div class="panel dl"><h3>${T('Windows 10 and 11')}</h3>${button(wSetup, T('Download the installer (x64)'))}<ul class="small mt-2 mb-0">${also(wPortable, T('Portable, no installation (x64)'))}${also(wArm, T('Installer for ARM processors (ARM64)'))}${also(wArmPortable, T('Portable for ARM processors (ARM64)'))}</ul></div>` +
         `<div class="panel dl"><h3>${T('Ubuntu and Debian')}</h3>${button(deb, T('Download .deb (x64)'))}<ul class="small mt-2 mb-0">${also(debArm, T('.deb for ARM processors (ARM64)'))}</ul></div>` +
         `<div class="panel dl"><h3>${T('Other Linux')}</h3>${button(appImage, T('Download AppImage (x64)'))}<ul class="small mt-2 mb-0">${also(tgz, T('.tar.gz (x64)'))}${also(appImageArm, T('AppImage for ARM processors (ARM64)'))}${also(tgzArm, T('.tar.gz for ARM processors (ARM64)'))}</ul></div>` +
+        androidCard +
         '</div>' +
         `<p class="muted small">${T('PSYROB Suite {v} with node {n}, built {d}. Nothing else to install.', { v: esc(version ?? '?'), n: esc(m.suite?.engine ?? m.version), d: esc(String(m.suite?.built ?? m.built).slice(0, 10)) })} ` +
         `${T('Check a download against <a href="/downloads/SHA256SUMS.txt">SHA256SUMS.txt</a>: on Windows <code>Get-FileHash .\\file</code> in PowerShell, on Linux <code>sha256sum file</code>.')}</p>`

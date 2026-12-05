@@ -1567,4 +1567,9 @@ export default {
   "does not match SHA256SUMS.txt of the GitHub release {r}: do not install this update until the difference is explained": "與 GitHub 發行版 {r} 的 SHA256SUMS.txt 不一致：在差異得到說明之前請勿安裝此更新",
   "there is no GitHub release {r} yet": "GitHub 上還沒有發行版 {r}",
   "GitHub could not be reached; compare it by hand with SHA256SUMS.txt of release {r}": "無法連線 GitHub；請手動與發行版 {r} 的 SHA256SUMS.txt 比對",
+  "Android phones": "Android 手機",
+  "Download for Android 10 and newer": "下載 Android 10 及更新版本",
+  "For Android 7, 8 and 9": "適用於 Android 7、8 和 9",
+  "PSYROB Suite {v} for Android: wallet, voting and mining on your phone. Open the downloaded file and allow your browser to install apps when Android asks. The app tells you when a new version is published here.": "適用於 Android 的 PSYROB Suite {v}：在手機上使用錢包、投票和挖礦。開啟下載的檔案，並在 Android 詢問時允許瀏覽器安裝應用程式。此處發布新版本時，應用程式會通知您。",
+  "Signed with the PSYROB Suite certificate, SHA-256 {c}.": "使用 PSYROB Suite 憑證簽署，SHA-256 {c}。",
 };

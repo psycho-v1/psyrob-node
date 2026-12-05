@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-const TYPES = { '.exe': 'application/vnd.microsoft.portable-executable', '.deb': 'application/vnd.debian.binary-package', '.zip': 'application/zip', '.gz': 'application/gzip', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json' };
+const TYPES = { '.exe': 'application/vnd.microsoft.portable-executable', '.deb': 'application/vnd.debian.binary-package', '.zip': 'application/zip', '.gz': 'application/gzip', '.txt': 'text/plain; charset=utf-8', '.json': 'application/json', '.apk': 'application/vnd.android.package-archive' };
 
 export class Downloads {
   /** dir: the folder with manifest.json, SHA256SUMS.txt and the packages; null when this node serves none. */

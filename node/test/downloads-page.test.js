@@ -55,5 +55,20 @@ test('downloads: separate node and miner until Suite is published, then one PSYR
     assert.match(html, /with node 11\.1\.0/);
     assert.match(await page('/mine'), /Download PSYROB Suite/);
     assert.match(await withLang('de', () => ex.route('/run-a-node', new URLSearchParams()), { path: '/run-a-node', query: '' }), /PSYROB Suite 1\.0\.4/);
+    assert.doesNotMatch(html, /id="android"/, 'no Android card without Android files');
+    // PSYROB Suite for Android: its own version and one APK per Android range, listed next to the desktop packages
+    const android = { ...suite, android: { version: '2.0', certSha256: H('9') }, files: [...suite.files,
+      { name: 'psyrob-suite-2.0-android10-and-above.apk', os: 'Android', program: 'android', flavor: 'modern', minSdk: 29, versionCode: 9, type: 'app (.apk)', bytes: 3e6, sha256: H('3') },
+      { name: 'psyrob-suite-2.0-android7-to-9.apk', os: 'Android', program: 'android', flavor: 'legacy', minSdk: 24, maxSdk: 28, versionCode: 8, type: 'app (.apk)', bytes: 1.8e6, sha256: H('4') }] };
+    fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(android));
+    const t2 = Date.now() / 1000 + 10;
+    fs.utimesSync(path.join(dir, 'manifest.json'), t2, t2);
+    html = await page('/run-a-node');
+    assert.match(html, /id="android"><h3>Android phones · 2\.0/);
+    assert.match(html, /href="\/downloads\/psyrob-suite-2\.0-android10-and-above\.apk"[^>]*>Download for Android 10 and newer/);
+    assert.match(html, /href="\/downloads\/psyrob-suite-2\.0-android7-to-9\.apk"[^>]*>For Android 7, 8 and 9/);
+    assert.match(html, new RegExp(H('3'))); assert.match(html, new RegExp(H('9')));
+    assert.match(html, /PSYROB Suite 1\.0\.4/, 'the desktop version stays');
+    assert.match(await withLang('de', () => ex.route('/run-a-node', new URLSearchParams()), { path: '/run-a-node', query: '' }), /Android-Smartphones · 2\.0/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
