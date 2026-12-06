@@ -316,6 +316,7 @@ test('explorer pages: every route, 404s, pagination, escaping, banners, radar, n
       assert.equal(robots.code, 200);
       assert.match(robots.headers['content-type'], /text\/plain/);
       assert.match(robots.body.toString(), /^User-agent: \*\nDisallow: \/api\/\n/);
+      assert.match(robots.body.toString(), /\nDisallow: \/\*\?lang=\nDisallow: \/\*&lang=\n/, 'one copy of each page, not one per language');
       // the event index catches up in steps: a fresh one built with catchUp() equals one built in a single pass
       const { EventIndex } = await import('../src/eventindex.js');
       const stepped = new EventIndex(t.chain, A), whole = new EventIndex(t.chain, A);

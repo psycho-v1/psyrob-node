@@ -173,7 +173,8 @@ function guideHtml(title) {
 
 const MODES = ['Bootstrap', 'Normal', 'Interim'];
 /** F-11: the form in which NGO names, countries and registrations are compared (case, spaces and punctuation ignored). */
-const ROBOTS = 'User-agent: *\nDisallow: /api/\nDisallow: /search\nCrawl-delay: 5\n';
+// each page also exists in every language (?lang=): crawlers get one copy, the language from Accept-Language
+const ROBOTS = 'User-agent: *\nDisallow: /api/\nDisallow: /search\nDisallow: /*?lang=\nDisallow: /*&lang=\nCrawl-delay: 5\n';
 const ngoKey = (n) => String(n ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const NGO_STATUS = ['none', 'minted, waiting for vouches', 'attested', 'rejected or removed'];
 
@@ -237,7 +238,7 @@ export class Explorer {
 
   async handle(req, res, url) {
     if (url.pathname === '/robots.txt') {
-      // crawlers: pages yes, the API and CSV exports no (each export reads many old blocks)
+      // crawlers: pages yes (once, not per ?lang=), the API and CSV exports no (each export reads many old blocks)
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600', ...HEADERS });
       res.end(ROBOTS);
       return true;
