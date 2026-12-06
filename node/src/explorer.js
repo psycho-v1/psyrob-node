@@ -13,6 +13,7 @@ import { scheduledReward, cumulative } from './emission.js';
 import { nextBaseFee } from './consensus.js';
 import { chainMetrics } from './metrics.js';
 import { installPages } from './explorer-pages.js';
+import { AddressIndex } from './addressindex.js';
 import { installV8Pages } from './explorer-governance.js';
 import { CHART_CSS, lineChart, barChart, donut, gauge, seats, COLORS } from './charts.js';
 import { readResource } from '../../common/resources.js';
@@ -172,6 +173,7 @@ function guideHtml(title) {
 
 const MODES = ['Bootstrap', 'Normal', 'Interim'];
 /** F-11: the form in which NGO names, countries and registrations are compared (case, spaces and punctuation ignored). */
+const ROBOTS = 'User-agent: *\nDisallow: /api/\nDisallow: /search\nCrawl-delay: 5\n';
 const ngoKey = (n) => String(n ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const NGO_STATUS = ['none', 'minted, waiting for vouches', 'attested', 'rejected or removed'];
 
@@ -234,6 +236,12 @@ export class Explorer {
   // ---------------------------------------------------------------- HTTP
 
   async handle(req, res, url) {
+    if (url.pathname === '/robots.txt') {
+      // crawlers: pages yes, the API and CSV exports no (each export reads many old blocks)
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=3600', ...HEADERS });
+      res.end(ROBOTS);
+      return true;
+    }
     if (STATIC[url.pathname]) return this.serve(req, res, url);
     // every page and API answer is in the visitor's language; ?lang= also remembers the choice for a year
     const l = requestLang(url.searchParams, req.headers);
@@ -265,7 +273,15 @@ export class Explorer {
       const csvAddr = /^\/api\/address\/(0x[0-9a-fA-F]{40})\/txs\.csv$/.exec(p);
       if (csvAddr) {
         const me = csvAddr[1].toLowerCase();
-        const rows = await this.addressTxs(me, 5000, 50_000);
+        // one export at a time: a crawler asking for many addresses at once gets "try again later", not a queue
+        if (this.csvBusy) {
+          res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '30', 'Cache-Control': 'no-store', ...HEADERS });
+          res.end('Another export is running. Try again in a moment.\n');
+          return true;
+        }
+        this.csvBusy = true;
+        let rows;
+        try { rows = await this.addressTxs(me, 5000, 50_000); } finally { this.csvBusy = false; }
         return csv(`psyrob-${me}-transactions.csv`, [['chain_block', 'time_utc', 'transaction', 'from', 'to', 'contract_created', 'value_psy', 'kind', 'call', 'status'],
           ...rows.map((t) => [t.block, new Date(t.ts * 1000).toISOString(), t.hash, t.from, t.to ?? '', t.contract ?? '', weiText(t.value), t.kind, t.call ?? '', t.status ? 'success' : 'failed'])]);
       }
@@ -273,11 +289,13 @@ export class Explorer {
         return csv('psyrob-holders.csv', [['rank', 'address', 'label', 'balance_psy'], ...this.holdersData().top.map(([hex, bal], i) => [i + 1, checksum(hex), this.labels.get(hex) ?? '', weiText(bal)])]);
       }
       if (p.startsWith('/api/account/')) {
+        await this.eventsReady();
         await this.refreshMode();
         const j = await this.accountJson(decodeURIComponent(p.slice(13)));
         return j ? send(200, JSON.stringify(j), 'application/json') : send(404, JSON.stringify({ error: 'not an address' }), 'application/json');
       }
       if (p === '/api/dag') return send(200, JSON.stringify(this.dagData(Number(url.searchParams.get('n') || 60))), 'application/json');
+      await this.eventsReady();
       await this.refreshMode();
       await this.refreshPause();
       await this.refreshUpgrades();
@@ -627,10 +645,11 @@ export class Explorer {
   }
 
   /**
-   * The newest transactions (at most max, within the last maxBlocks chain blocks) sent from, to or creating the
-   * address `me` (lowercase 0x hex). Only matching receipts are mapped, and the scan yields to the event loop every
-   * 200 chain blocks, so a long scan (the CSV export walks 50,000 blocks) never stalls /health, RPC or mining. Results
-   * are cached per address until the tip moves, and concurrent requests for one address share a single scan.
+   * The newest transactions (at most max, within the last maxBlocks chain blocks, maxBlocks <= SPAN) sent from, to or
+   * creating the address `me` (lowercase 0x hex). The address index (addressindex.js) names the chain blocks to read,
+   * so a request reads only the blocks of this address instead of walking the chain; the reads yield to the event
+   * loop every 50 blocks. Results are cached per address until the tip moves, and concurrent requests for one address
+   * share a single read.
    */
   addressTxs(me, max, maxBlocks) {
     const c = this.chain, key = `${me}|${max}|${maxBlocks}`;
@@ -638,9 +657,14 @@ export class Explorer {
     const hit = this.addrTxCache.get(key);
     if (hit && hit.tip === c.tip.hash) return hit.promise;
     const promise = (async () => {
-      const out = [], top = c.tip.chainHeight, bare = me.slice(2);
-      for (let h = top, n = 0; h > 0 && out.length < max && top - h < maxBlocks; h--, n++) {
-        if (n && n % 200 === 0) await new Promise((r) => setImmediate(r));
+      this.addrIndex ??= new AddressIndex(c);
+      const ix = await this.addrIndex.sync();
+      const out = [], top = ix.height, bare = me.slice(2), hs = ix.of(bare);
+      for (let k = hs.length - 1, n = 0; k >= 0 && out.length < max; k--) {
+        const h = hs[k];
+        if (h > top) continue;
+        if (top - h >= maxBlocks) break;
+        if (n++ && n % 50 === 0) await new Promise((r) => setImmediate(r));
         const cb = c.chain[h] && c.dag.get(c.chain[h]);
         if (!cb?.receipts?.length) continue;
         const byBlock = new Map(); // DAG block hash -> Map(tx hash hex -> tx), built only for blocks with receipts here

@@ -53,11 +53,17 @@ export function installPages(Explorer, H) {
     return esc(String(v));
   };
 
-  /** The event index, brought up to the current tip. */
+  /** The event index, brought up to the current tip. serve() awaits eventsReady() first, so this is cheap. */
   P.events = function () {
     if (!this.eventIndex) this.eventIndex = new EventIndex(this.chain, artifacts());
     this.eventIndex.sync();
     return this.eventIndex;
+  };
+
+  /** Catch the event index up in steps that yield (the first build after a start reads every chain block). */
+  P.eventsReady = function () {
+    if (!this.eventIndex) this.eventIndex = new EventIndex(this.chain, artifacts());
+    return this.eventIndex.catchUp();
   };
 
   // ------------------------------------------------------------------ proposals

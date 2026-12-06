@@ -14,12 +14,14 @@ import { TokenLedger } from './tokenindex.js';
 
 const WINDOW = 2_000; // chain blocks whose hashes are remembered for reorg detection
 const CAP = 5_000; // entries kept per list (older ones are counted but dropped)
+const STEP = 500; // chain blocks per step of a long catch-up, between yields
 
 const h = (b) => '0x' + bytesToHex(b);
 
 export class EventIndex {
   constructor(chain, artifacts) {
     this.chain = chain;
+    this.running = null;
     this.specs = new Map(); // topic0 hex -> { name, contract, inputs }
     const want = {
       Governor: ['Proposed', 'Voted', 'Decided', 'Executed'],
@@ -56,8 +58,28 @@ export class EventIndex {
     this.entries = []; // [{ height, undo }] for reorgs: undo() reverses one entry
   }
 
-  /** Read the chain blocks accepted since the last call. Synchronous: the chain cannot change in between. */
-  sync() {
+  /** Bring the index up to the tip, yielding to the event loop every STEP chain blocks, so the first build after a
+   *  start (every chain block's receipts, read back from the cold store) never stalls /health, RPC or mining.
+   *  Concurrent callers share one run; sync() is then only a few blocks behind and cheap. */
+  catchUp(step = STEP) {
+    if (this.running) return this.running;
+    if (this.chain.tip.chainHeight - this.height <= step) { this.sync(); return Promise.resolve(this); }
+    this.running = (async () => {
+      try {
+        while (this.chain.tip.chainHeight - this.height > step) {
+          this.sync(step);
+          await new Promise((r) => setImmediate(r));
+        }
+        this.sync();
+        return this;
+      } finally { this.running = null; }
+    })();
+    return this.running;
+  }
+
+  /** Read the chain blocks accepted since the last call (at most `max` of them). Synchronous: the chain cannot change
+   *  in between. */
+  sync(max = Infinity) {
     const c = this.chain;
     // reorganisation: find the highest remembered height whose hash still matches the selected chain
     if (this.height > 0 && c.chain[this.height] !== this.hashes.get(this.height)) {
@@ -70,7 +92,7 @@ export class EventIndex {
         this.height = fork;
       }
     }
-    const tip = c.tip.chainHeight;
+    const tip = Math.min(c.tip.chainHeight, this.height + max);
     for (let x = this.height + 1; x <= tip; x++) {
       const cb = c.dag.get(c.chain[x]);
       let li = 0;

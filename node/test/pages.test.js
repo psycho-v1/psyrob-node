@@ -304,7 +304,27 @@ test('explorer pages: every route, 404s, pagination, escaping, banners, radar, n
       assert.match(tx.body.toString(), /,1000,transfer,,success\r\n/, 'exact PSY amounts');
       const me = hex(rich.addr).toLowerCase(), ex = server.explorer;
       assert.deepEqual(await ex.addressTxs(me, 5000, 50_000), ex.recentTxs(5000, 50_000).filter((t) => t.from === me || t.to === me || t.contract === me),
-        'the yielding address scan finds the same transactions as a full scan');
+        'the indexed address read finds the same transactions as a full scan');
+      // one CSV export at a time: a second one while the first runs is told to come back later
+      ex.csvBusy = true; // as while another export reads blocks
+      const busy = await fetchRaw(`/api/address/${hex(ngo.addr)}/txs.csv`, '192.0.2.52');
+      ex.csvBusy = false;
+      assert.equal(busy.code, 503);
+      assert.equal(busy.headers['retry-after'], '30');
+      assert.equal((await fetchRaw(`/api/address/${hex(ngo.addr)}/txs.csv`, '192.0.2.52')).code, 200, 'free again afterwards');
+      const robots = await fetchRaw('/robots.txt', '192.0.2.53');
+      assert.equal(robots.code, 200);
+      assert.match(robots.headers['content-type'], /text\/plain/);
+      assert.match(robots.body.toString(), /^User-agent: \*\nDisallow: \/api\/\n/);
+      // the event index catches up in steps: a fresh one built with catchUp() equals one built in a single pass
+      const { EventIndex } = await import('../src/eventindex.js');
+      const stepped = new EventIndex(t.chain, A), whole = new EventIndex(t.chain, A);
+      await stepped.catchUp(3);
+      assert.ok(whole.chain.tip.chainHeight > 6, 'several steps');
+      whole.sync();
+      assert.equal(stepped.height, whole.height);
+      assert.deepEqual([...stepped.proposals.keys()], [...whole.proposals.keys()]);
+      assert.deepEqual([...stepped.byVoter.entries()], [...whole.byVoter.entries()]);
       assert.equal((await fetchRaw('/api/account/' + hex(ngo.addr), '192.0.2.50')).code, 200);
       assert.equal((await fetchRaw('/api/account/nope', '192.0.2.50')).code, 404);
       assert.equal((await fetchRaw('/psy-tokens.css', '192.0.2.50')).code, 200);
