@@ -143,3 +143,26 @@ by protocol 10.1.0 (node 11.2.0, in force since 17 November 2026). Fixed in 11.3
 | F-14 | Future work, before deployment | The volunteer fund is not deployed; the node-side committee handover signer is built before it is (section 4.7). |
 | I-7 | Owner | psyrob.com still names Testnet v10; the explorer is already correct. |
 
+
+## 6. Node audit of December 2026 (node 11.3.4): fixes in 11.4.0
+
+Node-only fixes, no consensus change. Each one has a test in node/test/audit-2026-1218.test.js that fails on 11.3.4.
+
+| ID | Finding | Fix in 11.4.0 |
+|---|---|---|
+| NA-01 | One P2P message of 4 MiB (millions of one-byte RLP items) blocked a node for about 5 s; a HELLO version was not punished | Each message type has a payload size limit, checked from the frame header before anything is buffered or decoded, and an item limit in the RLP decoder (also for blocks and transactions); an oversized or undecodable HELLO is banned; a peer with more than 64 MiB of unhandled messages is disconnected |
+| NA-02 | RPC method names from the object prototype (`valueOf`, `toString`) were called, and the answer was never completed, so 256 such requests shut out the RPC and explorer | Methods are looked up as own properties only; the answer is serialised before the status line, a failed answer closes the connection, and idle connections close after 60 s |
+| NA-05 | The 32 MiB proof of work was checked before the cheap header checks for peer blocks | Target, time, body hash and miner signature are checked before the proof-of-work worker |
+| NA-06 | Node.js releases without the security fixes of 9 December 2026 were accepted silently | `engines` asks for 22.24.0, 24.24.0 or 26.15.0; an older runtime is reported at start and in `/health` (`runtime.outdated`) |
+| NA-07 | CF-Connecting-IP was trusted from any local connection, and behind a local proxy every client looked local | The header counts only with `--behind-cloudflare`; a request with a forwarding header is never local |
+| NA-08 | Slow readers could hold all download slots | A download that moves less than 8 KiB/s over 30 s is cut off (it can resume with a byte range) |
+| NA-09 | The miner wallet file chose its own scrypt cost and GCM tag length | The parameters must be the ones the miner writes, and the tag 16 bytes |
+| NA-10 | The stand-in server during replay had no Host check and allowed every origin | Same Host check and cross-origin policy as the real server |
+| NA-11 | The end-to-end flow test could exceed its 10-minute limit on slow computers | Limit raised to 20 minutes |
+| NA-15 | The home page map tooltip called an undefined function | Fixed |
+| NA-17 | The record of signed checkpoints was not flushed to disk, and an unreadable record counted as empty | JSON records are flushed before and after the rename; a signing node whose record cannot be read refuses to sign and says so |
+| NA-18 | Committee nodes signed fund approvals read at the tip, before they were final | Only approvals that a final checkpoint covers are signed |
+| NA-21 | `eth_getLogs` read every old block of its range from the cold store in one synchronous run (32 s for one batch of 20 queries) | A log index (per address and topic, built with the event index) names the blocks that can match; only those are read, in slices that yield, within a node-wide budget of block reads |
+| NA-24 | A certificate was closed at the quorum, so later member signatures were dropped | Signatures are still collected while the certificate waits for a block, and a fuller certificate replaces the pending one (at most 21, one per member) |
+| NA-32 | Signing nodes read every fund approval again at each block | Digests are cached; final ones are never read again |
+| NA-33 | `eth_feeHistory` read the gas budget outside the chain lock | Read through `readAtTip` |

@@ -69,7 +69,7 @@ test('explorer pages: every route, 404s, pagination, escaping, banners, radar, n
   // one transaction left pending for the mempool page
   await send(rich, ngo.addr, new Uint8Array(0), 1n, 21_000n);
 
-  const node = { chain: t.chain, params: t.params, mempool: t.mempool, p2p: null, finality: null, opts: { vhosts: ['*'] }, log: (m) => { throw new Error(m); } };
+  const node = { chain: t.chain, params: t.params, mempool: t.mempool, p2p: null, finality: null, opts: { vhosts: ['*'], behindCloudflare: true }, log: (m) => { throw new Error(m); } };
   node.rpc = new Rpc({ chain: t.chain, mempool: t.mempool, p2p: null, finality: null, node });
   const ex = new Explorer(node);
   const get = (p) => ex.route(p.split('?')[0], new URLSearchParams(p.split('?')[1] ?? ''));

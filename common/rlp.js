@@ -38,9 +38,10 @@ function readLength(buf, pos, lenOfLen, end) {
   return len;
 }
 
-function decodeItem(buf, pos, end, depth) {
+function decodeItem(buf, pos, end, depth, budget) {
   if (depth > MAX_DEPTH) throw new Error('rlp: nesting too deep');
   if (pos >= end) throw new Error('rlp: unexpected end');
+  if (--budget.left < 0) throw new Error('rlp: too many items');
   const b = buf[pos];
   if (b < 0x80) return { item: buf.slice(pos, pos + 1), next: pos + 1 };
   if (b <= 0xb7) {
@@ -71,17 +72,19 @@ function decodeItem(buf, pos, end, depth) {
   const items = [];
   let p = start;
   while (p < listEnd) {
-    const r = decodeItem(buf, p, listEnd, depth + 1);
+    const r = decodeItem(buf, p, listEnd, depth + 1, budget);
     items.push(r.item);
     p = r.next;
   }
   return { item: items, next: listEnd };
 }
 
-/** Decode exactly one RLP item; trailing bytes are an error. */
-export function decode(buf) {
+/** Decode exactly one RLP item; trailing bytes are an error. `maxItems` limits the number of items (strings and
+ *  lists, the outer one included): every item costs an allocation, so a payload of millions of one-byte items is
+ *  refused as soon as it passes the limit instead of being decoded in full (audit NA-01). */
+export function decode(buf, maxItems = Infinity) {
   if (!(buf instanceof Uint8Array)) throw new TypeError('rlp.decode: expected Uint8Array');
-  const { item, next } = decodeItem(buf, 0, buf.length, 0);
+  const { item, next } = decodeItem(buf, 0, buf.length, 0, { left: maxItems });
   if (next !== buf.length) throw new Error('rlp: trailing bytes');
   return item;
 }

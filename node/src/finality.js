@@ -16,7 +16,7 @@
 import * as rlp from '../../common/rlp.js';
 import * as abi from '../../common/abi.js';
 import { signDigest, privateKeyToAddress, keccak256 } from '../../common/crypto.js';
-import { bytesToHex, bigintToFixed, concat, bytesToBigint, fromHex, utf8 } from '../../common/bytes.js';
+import { bytesToHex, bigintToFixed, concat, bytesToBigint, fromHex, utf8, equals } from '../../common/bytes.js';
 import { signTx } from './tx.js';
 import { checkpointDigest, recoverSig65, certQuorum, CERT_QUORUM, BOOTSTRAP_EPOCH } from './consensus.js';
 import { contractCall } from './evm.js';
@@ -44,6 +44,25 @@ export function sig65(digest, sk) {
   return concat(bigintToFixed(r, 32), bigintToFixed(s, 32), Uint8Array.of(27 + recovery));
 }
 
+/**
+ * Bring the cached fund approval digests up to date (audit NA-32, NA-18). cache[i] = { d, h, hash, final }: the
+ * digest of approval i, first read at the tip h (hash). Once a final checkpoint covers that tip, the digest can never
+ * change: it is marked final and never read again. Others are read at each tip; a changed digest, or a tip that left
+ * the selected chain, starts again from the current tip. read(i) -> digest bytes.
+ */
+export async function updateFundDigests(cache, n, chain, read) {
+  const finalHeight = chain.dag.get(chain.finalCheckpoint.hash)?.chainHeight ?? 0;
+  cache.length = Math.min(cache.length, n);
+  for (let i = 0; i < n; i++) {
+    const e = cache[i];
+    if (e?.final) continue;
+    if (e && e.h <= finalHeight && chain.chain[e.h] === e.hash) { e.final = true; continue; }
+    const d = await read(i);
+    if (!e || !equals(e.d, d) || chain.chain[e.h] !== e.hash) cache[i] = { d, h: chain.tip.chainHeight, hash: chain.tip.hash, final: false };
+  }
+  return cache;
+}
+
 export class Finality {
   /**
    * signerKey: one key, or signerKeys: several (the public node holds the three bootstrap keys for now and signs
@@ -64,10 +83,20 @@ export class Finality {
     this.log = log;
     // checkpoints each key signed: "addr:number" (a plain number means the first key).
     // A key never signs a second, different checkpoint for a number it signed (no equivocation after a restart).
-    this.signed = new Set((store?.readJson('signed-checkpoints.json', []) ?? []).map((x) => (typeof x === 'number' ? `${this.signer}:${x}` : String(x))));
+    // A record that exists but cannot be read stops this node's signing (audit NA-17): counting it as empty could sign a
+    // second, different checkpoint for a number already signed. The operator restores or deliberately removes it.
+    this.signBlocked = null;
+    const record = (name) => {
+      try { return store?.readJson(name, [], { strict: true }) ?? []; } catch (e) {
+        this.signBlocked = e.message;
+        log?.(`finality: NOT SIGNING: ${e.message}. Restore the file from a backup, or remove it only if you are sure this node's keys signed nothing that it does not show`);
+        return [];
+      }
+    };
+    this.signed = new Set(record('signed-checkpoints.json').map((x) => (typeof x === 'number' ? `${this.signer}:${x}` : String(x))));
     this.sigs = new Map(); // "number:hash:root:epoch" -> Map(addr -> sig)
     this.fundSigs = new Map(); // id -> Map(addr -> sig)
-    this.fundSigned = new Set(store?.readJson('signed-fund.json', []) ?? []);
+    this.fundSigned = new Set(record('signed-fund.json'));
     this.pendingCerts = new Map(); // number -> cert, offered to templates until recorded on chain
     this.membersCache = { tip: null, map: new Map() }; // checkpoint chain block -> { epoch, members }, per tip
   }
@@ -76,6 +105,7 @@ export class Finality {
 
   /** Called after each new tip. Signs due checkpoints and approved fund transfers if this node is a member. */
   async onTip() {
+    if (this.signBlocked) return;
     const c = this.chain;
     const iv = c.p.checkpointInterval;
     const top = c.tip.chainHeight - SIGN_DEPTH;
@@ -208,7 +238,10 @@ export class Finality {
    *  per-tip cache. */
   async addCheckpointSig(s, fromPeer) {
     const c = this.chain;
-    if (s.number <= c.finalCheckpoint.number) return;
+    // after the quorum, signatures are still collected while the certificate waits to be included in a block, so
+    // members whose signatures arrive later are in it too (audit NA-24)
+    const late = s.number <= c.finalCheckpoint.number;
+    if (late && !this.pendingCerts.has(s.number)) return;
     const iv = c.p.checkpointInterval;
     if (s.number * iv > c.tip.chainHeight || s.number < Math.floor(c.tip.chainHeight / iv) - SIG_WINDOW) return;
     const h = bytesToHex(s.chainBlock);
@@ -227,6 +260,14 @@ export class Finality {
     m.set(who, s.sig);
     this.sigs.set(k, m);
     this.p2p?.broadcastSig([rlp.int(KIND_CHECKPOINT), rlp.int(s.number), s.chainBlock, s.stateRoot, rlp.int(epoch), s.sig], fromPeer);
+    if (late) {
+      const pending = this.pendingCerts.get(s.number);
+      if (pending && bytesToHex(pending.chainBlock) === h && pending.epoch === epoch) {
+        const fuller = this.mergeCert(pending, m);
+        if (fuller.sigs.length > pending.sigs.length) { this.pendingCerts.set(s.number, fuller); this.p2p?.broadcastCert(fuller); }
+      }
+      return;
+    }
     // 15 signatures including the NGO signatures the epoch needs; during bootstrap at least one signature here,
     // the contract's bootstrap quorum when the certificate is verified
     if (certQuorum(m.keys(), rule)) {
@@ -241,9 +282,26 @@ export class Finality {
 
   /** A certificate from a peer. Cheap fields are checked before the chain lock; a certificate for a checkpoint on our
    *  chain that does not verify costs the peer misbehaviour points. */
+  /** A certificate with the signatures of `pending` and of `extra` (Map signer -> sig): one per signer, at most 21. */
+  mergeCert(pending, extra) {
+    const digest = checkpointDigest(this.chain.p.chainId, this.chain.dag.genesis.header.timestamp, pending.number, pending.chainBlock, pending.stateRoot);
+    const bySigner = new Map();
+    for (const sig of pending.sigs) { try { bySigner.set(bytesToHex(recoverSig65(digest, sig)), sig); } catch { /* not a signature */ } }
+    for (const [a, sig] of extra) if (!bySigner.has(a)) bySigner.set(a, sig);
+    return { ...pending, sigs: [...bySigner.values()].slice(0, 21) };
+  }
+
   async addCert(cert, fromPeer) {
     const c = this.chain;
-    if (cert.number <= c.finalCheckpoint.number) return; // already final here: harmless
+    if (cert.number <= c.finalCheckpoint.number) {
+      // already final here; a certificate with more member signatures replaces the one waiting for a block (NA-24)
+      const pending = this.pendingCerts.get(cert.number);
+      if (!pending || cert.sigs.length <= pending.sigs.length || bytesToHex(cert.chainBlock) !== bytesToHex(pending.chainBlock)) return;
+      const signers = await c.readAtTip((view, ctx) => c.verifyCert(cert, c.tip, view, ctx));
+      const merged = signers ? this.mergeCert(pending, new Map()) : null;
+      if (signers && signers.length > merged.sigs.length) { this.pendingCerts.set(cert.number, cert); this.p2p?.broadcastCert(cert, fromPeer); }
+      return;
+    }
     if (cert.sigs.length < (cert.epoch === BOOTSTRAP_EPOCH ? 1 : CERT_QUORUM)) { fromPeer?.misbehave(BAD_CERT_POINTS, 'certificate with too few signatures'); return; }
     const height = cert.number * c.p.checkpointInterval;
     if (height > c.tip.chainHeight || c.chain[height] !== bytesToHex(cert.chainBlock)) return; // not on our chain (yet)
@@ -306,9 +364,11 @@ export class Finality {
       // no committee sealed yet (bootstrap finality): nobody signs fund transfers; epoch -1 cannot be ABI-encoded and
       // failed on every tip
       const members = new Set(epoch < 0 ? [] : await this.chain.committeeMembers(view, ctx, epoch));
-      const digests = [];
-      for (let i = 0; i < n; i++) digests.push((await call('digest(uint256)', ['uint256'], [BigInt(i)])).returnValue);
-      return { count: n, epoch, members, digests };
+      // Digests are cached (audit NA-32): a digest read at a tip that a final checkpoint now covers can never change,
+      // so it is never read again; only the newer ones are read at each tip. Only final ones are signed (NA-18).
+      const cache = (this.fundDigests ??= []);
+      await updateFundDigests(cache, n, this.chain, async (i) => (await call('digest(uint256)', ['uint256'], [BigInt(i)])).returnValue);
+      return { count: n, epoch, members, digests: cache.map((e) => e.d), final: cache.map((e) => e.final) };
     });
   }
 
@@ -318,7 +378,7 @@ export class Finality {
       if (!st.members.has(k.addr)) continue;
       for (let id = 0; id < st.count; id++) {
         const tag = k.addr === this.signer ? id : `${k.addr}:${id}`; // the first key keeps the old file format
-        if (this.fundSigned.has(tag)) continue;
+        if (this.fundSigned.has(tag) || !st.final[id]) continue; // only approvals a final checkpoint covers (NA-18)
         const sig = sig65(st.digests[id], k.sk);
         this.fundSigned.add(tag);
         this.store?.writeJson('signed-fund.json', [...this.fundSigned]);

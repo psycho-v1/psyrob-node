@@ -808,9 +808,9 @@ function setTip(n) {
   if (!n) { tip.hidden = true; return; }
   const tNow = clock(performance.now());
   const links = n.links.filter(e => tNow >= e.at && e.out === null).sort((p, q) => q.block - p.block);
-  const meta = [n.isCenter ? (centerInfo.label || L('centre address')) : n.role === 'system' ? n.label : T(n.role || n.kind), links.length === 1 ? L('1 line') : L('{n} lines', { n: links.length })];
+  const meta = [n.isCenter ? (centerInfo.label || L('centre address')) : n.role === 'system' ? n.label : L(n.role || n.kind), links.length === 1 ? L('1 line') : L('{n} lines', { n: links.length })];
   const table = el('table'), head = el('tr');
-  for (const h of ['from', 'to', 'value', 'block']) head.append(el('th', '', T(h)));
+  for (const h of ['from', 'to', 'value', 'block']) head.append(el('th', '', L(h)));
   table.append(head);
   for (const e of links.slice(0, 8)) {
     const tr = el('tr'), from = el('td'), sw = el('span', 'sw');

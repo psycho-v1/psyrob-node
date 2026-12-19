@@ -10,10 +10,12 @@ const TYPES = { '.exe': 'application/vnd.microsoft.portable-executable', '.deb':
 
 export class Downloads {
   /** dir: the folder with manifest.json, SHA256SUMS.txt and the packages; null when this node serves none. */
-  constructor(dir, { perHour = 12, concurrent = 6 } = {}) {
+  constructor(dir, { perHour = 12, concurrent = 6, minRate = 8 * 1024, window = 30_000 } = {}) {
     this.dir = dir ? path.resolve(dir) : null;
     this.perHour = perHour;
     this.concurrent = concurrent;
+    this.minRate = minRate; // bytes per second, averaged over each window (ms)
+    this.window = window;
     this.active = 0;
     this.byClient = new Map();
     this.cached = null;
@@ -75,10 +77,20 @@ export class Downloads {
       if (start === 0 && !this.allowed(client)) { res.writeHead(429, { ...headers, 'Retry-After': '3600' }).end('download limit reached: try again within the hour'); return true; }
     }
     this.active++;
+    // a client that reads slower than minRate over a whole window is cut off, so slow readers cannot hold every slot
+    // (audit NA-08); it can resume with a Range request
+    let sent = 0, mark = 0;
+    const stream = fs.createReadStream(file, { start, end });
+    stream.on('data', (chunk) => { sent += chunk.length; });
+    const timer = setInterval(() => {
+      if (sent - mark < this.minRate * (this.window / 1000)) res.destroy();
+      mark = sent;
+    }, this.window);
+    timer.unref?.();
     try {
       res.writeHead(status, out);
-      await pipeline(fs.createReadStream(file, { start, end }), res);
-    } catch { res.destroy(); } finally { this.active--; }
+      await pipeline(stream, res);
+    } catch { res.destroy(); } finally { clearInterval(timer); this.active--; }
     return true;
   }
 }

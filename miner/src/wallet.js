@@ -20,8 +20,13 @@ export function encryptKey(key, password) {
 /** The key, or throws "wrong password" (the GCM tag does not verify). */
 export function decryptKey(w, password) {
   if (w?.kdf !== 'scrypt' || w.version !== 1) throw new Error('unknown wallet file format');
-  const k = scryptSync(password, Buffer.from(w.salt, 'hex'), 32, { N: w.N, r: w.r, p: w.p, maxmem: MAXMEM });
-  const d = createDecipheriv('aes-256-gcm', k, Buffer.from(w.iv, 'hex'));
-  d.setAuthTag(Buffer.from(w.tag, 'hex'));
+  // the file does not choose its own cost or tag length (audit NA-09): the scrypt parameters must be the ones this
+  // program writes, and the GCM tag must be the full 16 bytes (a short tag is easier to forge)
+  const hexOf = (x, bytes) => (typeof x === 'string' && x.length === bytes * 2 && /^[0-9a-f]+$/i.test(x) ? Buffer.from(x, 'hex') : null);
+  const salt = hexOf(w.salt, 16), iv = hexOf(w.iv, 12), tag = hexOf(w.tag, 16);
+  if (w.N !== KDF.N || w.r !== KDF.r || w.p !== KDF.p || !salt || !iv || !tag || typeof w.data !== 'string') throw new Error('unknown wallet file format');
+  const k = scryptSync(password, salt, 32, { ...KDF, maxmem: MAXMEM });
+  const d = createDecipheriv('aes-256-gcm', k, iv, { authTagLength: 16 });
+  d.setAuthTag(tag);
   try { return Uint8Array.from(Buffer.concat([d.update(Buffer.from(w.data, 'hex')), d.final()])); } catch { throw new Error('wrong password'); }
 }

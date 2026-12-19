@@ -46,10 +46,10 @@ test('RPC limits: eth_getLogs refuses oversized address and topic filters', asyn
   const rpc = new Rpc({ chain: t.chain, mempool: t.mempool });
   const logs = (f) => rpc.methods.eth_getLogs.call(rpc, f);
   const addr = '0x' + '11'.repeat(20), topic = '0x' + '22'.repeat(32);
-  assert.deepEqual(logs({ address: Array(100).fill(addr) }), []);
-  assert.throws(() => logs({ address: Array(101).fill(addr) }), /at most 100 addresses/);
-  assert.throws(() => logs({ topics: [null, null, null, null, null] }), /at most 4 topic/);
-  assert.throws(() => logs({ topics: [Array(101).fill(topic)] }), /at most 100 alternatives/);
+  assert.deepEqual(await logs({ address: Array(100).fill(addr) }), []);
+  await assert.rejects(logs({ address: Array(101).fill(addr) }), /at most 100 addresses/);
+  await assert.rejects(logs({ topics: [null, null, null, null, null] }), /at most 4 topic/);
+  await assert.rejects(logs({ topics: [Array(101).fill(topic)] }), /at most 100 alternatives/);
 });
 
 test('mempool pending/queued counts stay exact without walking the pool', () => {

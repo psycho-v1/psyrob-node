@@ -13,6 +13,8 @@ import { NODE_VERSION, ADDR } from './params.js';
 import { effectiveGasPrice, parseTx } from './tx.js';
 import { chainMetrics } from './metrics.js';
 import { mergesetGasLimitAt } from './rules.js';
+import { EventIndex } from './eventindex.js';
+import { artifacts } from './genesis.js';
 
 /** Solutions accepted per block template. */
 const SUBMITS_PER_TEMPLATE = 4;
@@ -58,6 +60,10 @@ class Bucket {
 }
 
 const min = (a, b) => (a < b ? a : b);
+
+// eth_getLogs reads only the chain blocks the log index names (audit NA-21); all callers together may read at most
+// this many blocks in a burst, then this many per second, so log queries cannot keep the node busy
+export const LOG_READS = { burst: 50_000, perSec: 2_000, yieldEvery: 50 };
 const ZERO32 = '0x' + '00'.repeat(32);
 const BLOOM = '0x' + '00'.repeat(256);
 const h0x = (b) => '0x' + bytesToHex(b);
@@ -100,11 +106,19 @@ export class Rpc {
     this.templateCache = new Map(); // key -> { at, json }, least recently used first
     this.buildBudget = new Bucket(10, 2);
     this.buildKnown = new Bucket(20, 5);
+    this.logReads = new Bucket(LOG_READS.burst, LOG_READS.perSec);
+  }
+
+  /** The node's event index (eventindex.js), shared with the explorer: it also indexes logs for eth_getLogs. */
+  eventIndex() {
+    const n = this.node ?? (this.node = {});
+    return (n.eventIndex ??= new EventIndex(this.chain, artifacts()));
   }
 
   async handle(method, params = []) {
-    const fn = this.methods[method];
-    if (!fn) throw new RpcError(-32601, 'method not found: ' + method);
+    // own methods only: names every object has (valueOf, toString, constructor, __proto__) are not RPC methods (NA-02)
+    const fn = typeof method === 'string' && Object.hasOwn(this.methods, method) ? this.methods[method] : null;
+    if (typeof fn !== 'function') throw new RpcError(-32601, 'method not found: ' + String(method).slice(0, 64));
     return fn.call(this, ...(Array.isArray(params) ? params : [params]));
   }
 
@@ -247,11 +261,13 @@ export class Rpc {
     eth_blockNumber() { return toQuantity(this.chain.tip.chainHeight); },
     eth_gasPrice() { const t = this.chain.tip; return toQuantity(nextBaseFee(t.baseFee, t.gasUsed, this.chain.p) + 100_000_000n); },
     eth_maxPriorityFeePerGas() { return toQuantity(100_000_000n); },
-    eth_feeHistory(count, newest) {
+    async eth_feeHistory(count, newest) {
       const n = Math.min(Number(typeof count === 'string' ? parseQuantity(count, 16) : count) || 1, 1024);
       const last = this.chainBlock(newest) ?? this.chain.tip;
       const base = [], ratios = [];
-      const budget = Number(mergesetGasLimitAt(this.chain.state, this.chain.p)); // audit F-05: 10 M from protocol 10.1.0
+      // the gas budget is read under the chain lock, like every other state read (audit NA-33): while a block is being
+      // checked, chain.state can belong to another block
+      const budget = Number(await this.chain.readAtTip((v) => mergesetGasLimitAt(v, this.chain.p))); // audit F-05: 10 M from protocol 10.1.0
       for (let h = Math.max(0, last.chainHeight - n + 1); h <= last.chainHeight; h++) {
         const b = this.chain.dag.get(this.chain.chain[h]);
         base.push(toQuantity(b.baseFee));
@@ -308,7 +324,7 @@ export class Rpc {
       return this.blockJson(e, !!full && this.chain.chain[e.chainHeight] === e.hash);
     },
     eth_getBlockTransactionCountByNumber(tag) { const b = this.chainBlock(tag); return b ? toQuantity((b.accepted ?? []).length) : null; },
-    eth_getLogs(f = {}) {
+    async eth_getLogs(f = {}) {
       const c = this.chain;
       let from, to;
       if (f.blockHash) { const e = c.dag.get(bytesToHex(parseData(f.blockHash))); if (!e) return []; from = to = e.chainHeight; } else {
@@ -327,8 +343,17 @@ export class Rpc {
         if (alts.length > 100) throw new RpcError(-32602, 'at most 100 alternatives per topic');
         return alts.map((x) => String(x).toLowerCase());
       });
+      // the log index names the blocks that can match; blocks newer than the index are read directly (a few)
+      const ix = this.eventIndex();
+      await ix.catchUp();
+      const bare = (x) => x.replace(/^0x/, '');
+      const heights = from <= Math.min(to, ix.height) ? ix.logHeights(from, Math.min(to, ix.height), addrs, topics.map((t) => t && t.map(bare))) : [];
+      for (let hgt = Math.max(from, ix.height + 1); hgt <= to; hgt++) heights.push(hgt);
       const out = [];
-      for (let hgt = from; hgt <= to; hgt++) {
+      for (let i = 0; i < heights.length; i++) {
+        if (!this.logReads.take()) throw new RpcError(-32005, 'log queries are busy; try again in a few seconds');
+        if (i && i % LOG_READS.yieldEvery === 0) await new Promise((r) => setImmediate(r)); // other work runs between slices
+        const hgt = heights[i];
         const cb = c.dag.get(c.chain[hgt]);
         if (!cb?.receipts) continue;
         let li = 0;

@@ -19,11 +19,23 @@ const OP = { CONT: 0, TEXT: 1, BIN: 2, CLOSE: 8, PING: 9, PONG: 10 };
  * forge it. Bans and per-address limits then apply to the real client, never to 127.0.0.1 (which would cut off every
  * peer that arrives through the tunnel).
  */
-export function clientIp(remoteAddress, headers) {
+export function clientIp(remoteAddress, headers, trustCloudflare = false) {
   const r = String(remoteAddress ?? '').replace(/^::ffff:/, '');
+  // CF-Connecting-IP is used only when the operator says the node runs behind a Cloudflare tunnel (--behind-cloudflare)
+  // and the connection comes from this machine (cloudflared): behind any other local proxy, a client could choose its
+  // own address with it (audit NA-07)
+  if (!trustCloudflare) return r;
   const loopback = r === '127.0.0.1' || r === '::1';
   const cf = String(headers?.['cf-connecting-ip'] ?? '').trim().replace(/^::ffff:/, '');
   return loopback && net.isIP(cf) ? cf : r;
+}
+
+/** A request from this machine itself: a loopback connection that no proxy forwarded (no forwarding header). Behind a
+ *  local proxy that adds none, every client looks local; such a node should not offer local-only methods (NA-07). */
+export function localRequest(remoteAddress, headers) {
+  const r = String(remoteAddress ?? '').replace(/^::ffff:/, '');
+  if (r !== '127.0.0.1' && r !== '::1') return false;
+  return !['cf-connecting-ip', 'x-forwarded-for', 'forwarded', 'x-real-ip', 'via', 'cf-ray'].some((h) => headers?.[h] !== undefined);
 }
 
 /** Accept a WebSocket upgrade on `socket` (from http.Server 'upgrade'). Returns the adapter, or null if refused. */

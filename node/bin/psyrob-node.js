@@ -19,6 +19,9 @@
 //   --http-port <port>      explorer and JSON-RPC port (default 8770)
 //   --http-vhosts <list>    allowed Host headers, comma-separated, or * for any (default: localhost,127.0.0.1,::1)
 //   --http-cors <list>      origins allowed to call the RPC from a browser, comma-separated, or * (default: none)
+//   --behind-cloudflare     the node is reached through a Cloudflare tunnel on this machine: use CF-Connecting-IP
+//                           as the client address for limits and bans (also PSYROB_BEHIND_CLOUDFLARE=1). Without it
+//                           the header is ignored
 //   --downloads <dir>       serve the release packages in <dir> at /downloads/ and list them on /run-a-node
 //                           (default: dist/downloads of this checkout, if npm run release was run there)
 //   --rpc-rate <b,r>        RPC rate limit per client: burst, per second (default 200,50)
@@ -48,6 +51,7 @@ const ROOT = IN_SEA ? null : path.resolve(path.dirname(fileURLToPath(import.meta
 const argv = process.argv.slice(2);
 const opt = (name, def = undefined) => { const i = argv.indexOf('--' + name); return i >= 0 ? argv[i + 1] : def; };
 const flag = (name) => argv.includes('--' + name);
+const BEHIND_CF = flag('behind-cloudflare') || process.env.PSYROB_BEHIND_CLOUDFLARE === '1';
 
 if (flag('help')) {
   if (IN_SEA) { console.log(readResourceText('help/psyrob-node.txt')); process.exit(0); }
@@ -72,7 +76,7 @@ if (opt('prelaunch')) {
   const host = opt('http-host', '127.0.0.1'), port = Number(opt('http-port', 8770));
   const vhosts = opt('http-vhosts') ? opt('http-vhosts').split(',').map((x) => x.trim().toLowerCase()) : DEFAULT_VHOSTS;
   // no top-level await: the release bundles this file as CommonJS
-  startPrelaunch({ ceremony, host, port, vhosts, log: (m) => console.log(new Date().toISOString(), m) }).then(() =>
+  startPrelaunch({ ceremony, host, port, vhosts, behindCloudflare: BEHIND_CF, log: (m) => console.log(new Date().toISOString(), m) }).then(() =>
     console.log(`pre-launch: chain ${ceremony.config.chainId}, launch ceremony on http://${host}:${port}/launch (${ceremony.launchSignatures.filter(Boolean).length} of 3 seats signed; file ${ceremony.file})`),
   (e) => { console.error(e); process.exit(1); });
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
@@ -108,6 +112,7 @@ if (opt('prelaunch')) {
     rpcRate: opt('rpc-rate', '200,50').split(',').map(Number),
     signerKeys: argv.flatMap((a, i) => (a === '--signer-key' && argv[i + 1] ? [readKey(argv[i + 1])] : [])),
     banLocal: !flag('no-ban-local'),
+    behindCloudflare: BEHIND_CF,
     templateGasLimit: opt('template-gas') ? BigInt(opt('template-gas')) : null,
     fullReplay: flag('full-replay'),
   });

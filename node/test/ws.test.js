@@ -43,12 +43,14 @@ async function until(fn, ms, what) {
 }
 
 test('client address: CF-Connecting-IP only from the local tunnel, never from a remote client', () => {
-  assert.equal(clientIp('127.0.0.1', { 'cf-connecting-ip': '203.0.113.9' }), '203.0.113.9');
-  assert.equal(clientIp('::ffff:127.0.0.1', { 'cf-connecting-ip': '2001:db8::7' }), '2001:db8::7');
-  assert.equal(clientIp('::1', { 'cf-connecting-ip': '198.51.100.1' }), '198.51.100.1');
-  assert.equal(clientIp('198.51.100.20', { 'cf-connecting-ip': '203.0.113.9' }), '198.51.100.20'); // forged by a remote client
-  assert.equal(clientIp('127.0.0.1', { 'cf-connecting-ip': 'not-an-ip' }), '127.0.0.1');
-  assert.equal(clientIp('127.0.0.1', {}), '127.0.0.1');
+  assert.equal(clientIp('127.0.0.1', { 'cf-connecting-ip': '203.0.113.9' }, true), '203.0.113.9');
+  assert.equal(clientIp('::ffff:127.0.0.1', { 'cf-connecting-ip': '2001:db8::7' }, true), '2001:db8::7');
+  assert.equal(clientIp('::1', { 'cf-connecting-ip': '198.51.100.1' }, true), '198.51.100.1');
+  assert.equal(clientIp('198.51.100.20', { 'cf-connecting-ip': '203.0.113.9' }, true), '198.51.100.20'); // forged by a remote client
+  assert.equal(clientIp('127.0.0.1', { 'cf-connecting-ip': 'not-an-ip' }, true), '127.0.0.1');
+  assert.equal(clientIp('127.0.0.1', {}, true), '127.0.0.1');
+  // without --behind-cloudflare the header is ignored: behind another local proxy a client could choose its address
+  assert.equal(clientIp('127.0.0.1', { 'cf-connecting-ip': '203.0.113.9' }), '127.0.0.1');
 });
 
 // a raw client: handshake, then hand-made frames
@@ -133,7 +135,7 @@ test('a node reaches another only over WebSocket at /p2p and syncs; a ban hits t
   }));
   const quiet = () => {};
   // A lists its own public WebSocket address as a seed (as the public node does through genesis/seeds.txt)
-  const { node: A, ports: [, hA] } = await startOnFreePorts((pA, h) => new Node({ genesisFile, datadir: path.join(dir, 'a'), p2pHost: '127.0.0.1', p2pPort: pA, seeds: [`ws://127.0.0.1:${h}/p2p`], httpHost: '127.0.0.1', httpPort: h, log: quiet }));
+  const { node: A, ports: [, hA] } = await startOnFreePorts((pA, h) => new Node({ genesisFile, datadir: path.join(dir, 'a'), p2pHost: '127.0.0.1', p2pPort: pA, seeds: [`ws://127.0.0.1:${h}/p2p`], httpHost: '127.0.0.1', httpPort: h, behindCloudflare: true, log: quiet }));
   const urlA = `http://127.0.0.1:${hA}`;
   const miner = new Miner({ url: urlA, key: Uint8Array.from(Buffer.from('11'.repeat(31) + '09', 'hex')), threads: 1, refreshSeconds: 5, log: quiet, impl: 'wasm-simd' });
   let B;

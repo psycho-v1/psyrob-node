@@ -200,14 +200,23 @@ export class Store {
     if (this.unsynced || always) { fs.fsyncSync(this.fd); this.unsynced = 0; }
   }
 
-  readJson(name, fallback) {
-    try { return JSON.parse(fs.readFileSync(path.join(this.dir, name), 'utf8')); } catch { return fallback; }
+  /** The parsed file, or `fallback` when it does not exist. With strict, a file that exists but cannot be read or
+   *  parsed throws instead of counting as empty (audit NA-17: the record of signed checkpoints). */
+  readJson(name, fallback, { strict = false } = {}) {
+    try { return JSON.parse(fs.readFileSync(path.join(this.dir, name), 'utf8')); } catch (e) {
+      if (strict && e.code !== 'ENOENT') throw new Error(`${name} cannot be read: ${e.message}`);
+      return fallback;
+    }
   }
 
+  /** Write a JSON file atomically and durably: the new copy is flushed to disk before it replaces the old one, and the
+   *  rename is flushed too, so a power cut leaves either the old or the new file (audit NA-17). */
   writeJson(name, value) {
     const f = path.join(this.dir, name);
-    fs.writeFileSync(f + '.new', JSON.stringify(value));
+    const fd = fs.openSync(f + '.new', 'w', 0o600);
+    try { fs.writeSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(f + '.new', f);
+    try { const d = fs.openSync(this.dir, 'r'); try { fs.fsyncSync(d); } finally { fs.closeSync(d); } } catch { /* not supported here (Windows) */ }
   }
 
   /**

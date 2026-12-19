@@ -4,13 +4,15 @@
 
 import http from 'node:http';
 import { Explorer, HEADERS } from './explorer.js';
+import { runtimeStatus } from './runtime.js';
 import { Downloads } from './downloads.js';
 import { RpcError } from './rpc.js';
-import { clientIp } from './ws.js';
+import { clientIp, localRequest } from './ws.js';
 import { banKey } from './p2p.js';
 import { NODE_VERSION, PROTOCOL_VERSION, versionText } from './params.js';
 import v8 from 'node:v8';
 
+const RUNTIME = runtimeStatus();
 const heapMB = () => { const h = v8.getHeapStatistics(); return { usedMB: Math.round(h.used_heap_size / 2 ** 20), limitMB: Math.round(h.heap_size_limit / 2 ** 20) }; };
 
 const MAX_BODY = 1024 * 1024;
@@ -56,6 +58,7 @@ export async function startHttp({ node, host, port, rate = [200, 50], vhosts = n
   const HEAVY = new Set(['eth_call', 'eth_estimateGas', 'psy_getBlockTemplate', 'eth_getLogs', 'psy_submitBlock', 'psy_getDagRange', 'psy_metrics']);
   const pages = new Limiter(60, 10);
   const allowed = vhosts ?? node.opts.vhosts ?? DEFAULT_VHOSTS;
+  const trustCf = !!node.opts.behindCloudflare; // --behind-cloudflare (audit NA-07)
   const hostOk = (req) => {
     if (allowed.includes('*')) return true;
     const h = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
@@ -91,8 +94,8 @@ export async function startHttp({ node, host, port, rate = [200, 50], vhosts = n
       if (req.method === 'OPTIONS') { res.writeHead(204, cors).end(); return; }
       if (req.method === 'POST' && (url.pathname === '/' || url.pathname === '/rpc')) {
         if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) { res.writeHead(415, cors).end('JSON-RPC needs Content-Type: application/json'); return; }
-        const ip = clientIp(req.socket.remoteAddress, req.headers); // behind the tunnel: the real client, not 127.0.0.1
-        const local = ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1';
+        const ip = clientIp(req.socket.remoteAddress, req.headers, trustCf); // behind the tunnel: the real client, not 127.0.0.1
+        const local = localRequest(req.socket.remoteAddress, req.headers);
         let body = '';
         let size = 0;
         for await (const chunk of req) { size += chunk.length; if (size > MAX_BODY) { res.writeHead(413, cors).end(); return; } body += chunk; }
@@ -102,8 +105,15 @@ export async function startHttp({ node, host, port, rate = [200, 50], vhosts = n
         const list = batch ? msg.slice(0, 100) : [msg];
         if (!list.every((m) => limiter.take(ip) && (!HEAVY.has(m?.method) || (heavy.take(ip) && heavyAll.take('all'))))) { res.writeHead(429, { 'Content-Type': 'application/json', ...cors }).end(json({ jsonrpc: '2.0', id: null, error: { code: -32005, message: 'rate limit exceeded' } })); return; }
         const out = await Promise.all(list.map((m) => rpcOne(m, local)));
+        // serialise before the status line: a result that cannot be serialised becomes an error answer, never a
+        // response that is left open (NA-02)
+        let text;
+        try { text = json(batch ? out : out[0]); } catch {
+          const bad = (m) => ({ jsonrpc: '2.0', id: m?.id ?? null, error: { code: -32603, message: 'internal error: the result could not be serialised' } });
+          text = JSON.stringify(batch ? list.map(bad) : bad(list[0]));
+        }
         res.writeHead(200, { 'Content-Type': 'application/json', ...cors });
-        res.end(json(batch ? out : out[0]));
+        res.end(text);
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405).end(); return; }
@@ -122,18 +132,21 @@ export async function startHttp({ node, host, port, rate = [200, 50], vhosts = n
           syncing: node.p2p?.syncing?.() ?? false, finalCheckpoint: c.finalCheckpoint.number, mempool: node.mempool.size, systemCallFailures: node.systemCallFailures ?? 0,
           // heap in use and its limit (MB): lets an operator see memory trouble coming without access to the service
           heap: heapMB(),
+          // the runtime, and whether it misses Node.js security releases (audit NA-06)
+          runtime: RUNTIME,
           // state records and the cost of the last state root: state growth is visible before it slows the node (audit F-01)
           state: c.state.rootStats(),
           ...(c.upgradeRequired ? { upgradeRequired: versionText(c.upgradeRequired) } : {}), p2pBytes: node.p2p ? { in: node.p2p.bytesIn, out: node.p2p.bytesOut } : null }));
         return;
       }
-      if (!pages.take(clientIp(req.socket.remoteAddress, req.headers))) { res.writeHead(429, HEADERS).end('too many requests'); return; }
-      if (await explorer.downloads.serve(req, res, url.pathname, clientIp(req.socket.remoteAddress, req.headers), HEADERS)) return;
+      if (!pages.take(clientIp(req.socket.remoteAddress, req.headers, trustCf))) { res.writeHead(429, HEADERS).end('too many requests'); return; }
+      if (await explorer.downloads.serve(req, res, url.pathname, clientIp(req.socket.remoteAddress, req.headers, trustCf), HEADERS)) return;
       if (await explorer.handle(req, res, url)) return;
       res.writeHead(404, HEADERS).end();
     } catch (e) {
       node.log('http: ' + (e.stack ?? e.message));
-      if (!res.headersSent) res.writeHead(500).end();
+      // always end the response: once headers are out, the connection is closed instead of left open (NA-02)
+      if (!res.headersSent) res.writeHead(500).end(); else res.destroy();
     }
   });
   // P2P over WebSocket: GET /p2p with Upgrade: websocket (ws.js), for peers that reach this node through an HTTPS proxy
@@ -148,6 +161,9 @@ export async function startHttp({ node, host, port, rate = [200, 50], vhosts = n
   server.headersTimeout = 10_000;
   server.keepAliveTimeout = 5_000;
   server.maxConnections = 256;
+  // a connection that sends and receives nothing for 60 s is closed, so stuck or very slow clients cannot hold
+  // the 256 connections (NA-02, NA-08); streamed downloads that keep moving are not affected
+  server.timeout = 60_000;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
   server.explorer = explorer;
   return server;

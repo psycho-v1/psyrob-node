@@ -239,20 +239,14 @@ export class Chain {
   // ---------------------------------------------------------------- block intake
 
   /** Add a raw block. Returns { status: 'added'|'known'|'orphan', hash, entry }. Throws BlockError if invalid. */
-  /** `powChecked`: the caller already checked the proof of work outside the lock (psy_submitBlock). */
-  addBlock(raw, { trusted = false, source = null, powChecked = false } = {}) {
-    return this.exclusive(() => this._addBlock(raw, { trusted, source, powChecked }));
-  }
-
-  async _addBlock(raw, { trusted, source, powChecked = false }) {
-    let b;
-    try { b = decodeBlock(raw); } catch (e) { throw new BlockError('malformed block: ' + e.message, { ban: 100 }); }
-    const h = hx(b.hash);
-    if (this.dag.has(h)) return { status: 'known', hash: h };
+  /**
+   * The cheap checks of a decoded block, in order of cost: sizes and fields, then difficulty and time against the
+   * selected parent (so a forged easy target never reaches Argon2d), then the body hash and the miner signature. Throws
+   * BlockError; returns { missing } (parents not in the DAG). Node.receiveBlock runs it before the proof-of-work worker
+   * (audit NA-05) and _addBlock again under the chain lock.
+   */
+  precheck(b, trusted = false) {
     const hd = b.header;
-    // Checks in order of cost (risk review Part 4): sizes and fields, then difficulty and time against the selected
-    // parent (cheap, so a forged easy target never reaches Argon2d), then the body hash, the miner signature, the
-    // 32 MiB proof of work, and last the transaction signatures.
     if (hd.timestamp > this.now() + this.p.maxFutureDrift && !trusted) throw new BlockError('timestamp too far in the future');
     if (b.txRaws.length > this.p.maxBlockTxs) throw new BlockError('too many transactions', { ban: 100 });
     if (b.certs.length > this.p.maxCertsPerBlock) throw new BlockError('too many certificates', { ban: 100 });
@@ -271,6 +265,23 @@ export class Chain {
     const signing = signingBytes(hd);
     const signer = minerSigner(hd, signing);
     if (!signer || !equals(signer, hd.miner)) throw new BlockError('miner signature does not match the miner address', { ban: 100 });
+    return { missing };
+  }
+
+  /** `powChecked`: the caller already checked the proof of work outside the lock (psy_submitBlock). */
+  addBlock(raw, { trusted = false, source = null, powChecked = false } = {}) {
+    return this.exclusive(() => this._addBlock(raw, { trusted, source, powChecked }));
+  }
+
+  async _addBlock(raw, { trusted, source, powChecked = false }) {
+    let b;
+    try { b = decodeBlock(raw); } catch (e) { throw new BlockError('malformed block: ' + e.message, { ban: 100 }); }
+    const h = hx(b.hash);
+    if (this.dag.has(h)) return { status: 'known', hash: h };
+    const hd = b.header;
+    // Checks in order of cost (risk review Part 4): the cheap ones (precheck), the 32 MiB proof of work, and last
+    // the transaction signatures.
+    const { missing } = this.precheck(b, trusted);
     if (!trusted && !powChecked && !checkPow(b.headerRaw, hd.target, this.p.pow, this.powImpl)) throw new BlockError('proof of work above target', { ban: 100 });
     let txs;
     try { txs = b.txRaws.map((t) => parseTx(t, this.p)); } catch (e) { throw new BlockError('bad transaction: ' + e.message, { ban: 100 }); }

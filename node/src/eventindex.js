@@ -56,6 +56,9 @@ export class EventIndex {
     this.plans = new Map(); // UpgradeRegistry plan id -> { description, height, tx } (the text is only in the event)
     this.planActions = new Map(); // plan id -> [{ action, kind, seat, height, tx }]: dev council approve/cancel actions
     this.entries = []; // [{ height, undo }] for reorgs: undo() reverses one entry
+    // eth_getLogs index (audit NA-21): key -> ascending chain heights whose transaction logs have it. Keys: '*' (any
+    // log), 'a' + emitting address, 't<k>' + topic at position k (hex without 0x). A query reads only those blocks.
+    this.logKeys = new Map();
   }
 
   /** Bring the index up to the tip, yielding to the event loop every STEP chain blocks, so the first build after a
@@ -96,10 +99,16 @@ export class EventIndex {
     for (let x = this.height + 1; x <= tip; x++) {
       const cb = c.dag.get(c.chain[x]);
       let li = 0;
+      const keys = new Set();
       for (const r of cb?.receipts ?? []) {
         // only successful transactions have logs; the log index is the position in the chain block, as eth_getLogs
-        for (const l of r.logs ?? []) this._log(l, x, h(r.txHash), li++);
+        for (const l of r.logs ?? []) {
+          this._log(l, x, h(r.txHash), li++);
+          keys.add('*').add('a' + bytesToHex(l.address));
+          (l.topics ?? []).forEach((t, k) => keys.add('t' + k + bytesToHex(t)));
+        }
       }
+      if (keys.size) this._indexLogs(x, keys);
       for (const r of cb?.systemReceipts ?? []) for (const l of r.logs ?? []) this._log(l, x, null);
       this.hashes.set(x, c.chain[x]);
       this.hashes.delete(x - WINDOW);
@@ -138,6 +147,46 @@ export class EventIndex {
     }
     // Governor and DevCouncil both have a Proposed event
     this._apply(spec.contract === 'DevCouncil' ? 'CouncilProposed' : spec.name, ev, height, tx);
+  }
+
+  _indexLogs(x, keys) {
+    for (const k of keys) {
+      let list = this.logKeys.get(k);
+      if (!list) this.logKeys.set(k, (list = []));
+      list.push(x);
+    }
+    this._record(x, () => {
+      for (const k of keys) {
+        const list = this.logKeys.get(k);
+        if (list?.at(-1) === x) list.pop();
+        if (list && !list.length) this.logKeys.delete(k);
+      }
+    });
+  }
+
+  /**
+   * Chain heights in [from, to] (to at most this.height) whose logs can match an eth_getLogs filter: addrs is null or
+   * a Set of addresses, topics an array of null or alternatives (all hex without 0x, lower case). Ascending.
+   */
+  logHeights(from, to, addrs, topics) {
+    const inRange = (list) => {
+      let lo = 0, hi = list.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (list[m] < from) lo = m + 1; else hi = m; }
+      const out = [];
+      for (let i = lo; i < list.length && list[i] <= to; i++) out.push(list[i]);
+      return out;
+    };
+    const union = (keys) => {
+      const set = new Set();
+      for (const k of keys) for (const x of inRange(this.logKeys.get(k) ?? [])) set.add(x);
+      return set;
+    };
+    const sets = [];
+    if (addrs) sets.push(union([...addrs].map((a) => 'a' + a)));
+    topics.forEach((alts, k) => { if (alts) sets.push(union(alts.map((t) => 't' + k + t))); });
+    if (!sets.length) return inRange(this.logKeys.get('*') ?? []);
+    sets.sort((a, b) => a.size - b.size);
+    return [...sets[0]].filter((x) => sets.every((s) => s.has(x))).sort((a, b) => a - b);
   }
 
   _push(list, item) { if (list.length < CAP) { list.push(item); return true; } return false; }

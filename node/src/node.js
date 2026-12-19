@@ -12,7 +12,8 @@ import { decodeBlock } from './block.js';
 import { Finality } from './finality.js';
 import { Rpc } from './rpc.js';
 import { PowPool } from './powpool.js';
-import { startHttp } from './http.js';
+import { startHttp, DEFAULT_VHOSTS } from './http.js';
+import { runtimeStatus } from './runtime.js';
 import { selfTest } from '../../common/pow.js';
 import { bytesToHex } from '../../common/bytes.js';
 import { NODE_VERSION, PROTOCOL_VERSION } from './params.js';
@@ -40,6 +41,8 @@ export class Node {
     this.chain = this.newChain(g);
     this.mempool = new Mempool(g.params);
     this.log(`psyrob ${NODE_VERSION}: chain ${g.params.chainId}, genesis 0x${bytesToHex(g.hash)}`);
+    const rt = runtimeStatus();
+    if (rt.outdated) this.log(`WARNING: Node.js ${rt.node} misses security fixes; update Node.js ${rt.update} (audit NA-06)`);
     // replay stored blocks (proof of work was checked before they were written)
     this.replaying = true;
     let raws = this.store.readBlocks();
@@ -99,7 +102,7 @@ export class Node {
     if (raws.length) await this.chain.exclusive(async () => this.writeSnapshot());
     this.p2p = new P2P({
       params: g.params, chain: this.chain, mempool: this.mempool, genesisHash: g.hash, listenHost: o.p2pHost, listenPort: o.p2pPort,
-      seeds: o.seeds ?? [], store: this.store, advertise: o.advertise, log: (m) => this.log(m), delayMs: o.p2pDelayMs ?? 0, banLocal: o.banLocal ?? true,
+      seeds: o.seeds ?? [], store: this.store, advertise: o.advertise, log: (m) => this.log(m), delayMs: o.p2pDelayMs ?? 0, banLocal: o.banLocal ?? true, behindCloudflare: !!o.behindCloudflare,
       rawBlock: (h) => this.chain.dag.get(h)?.raw ?? null,
       onBlock: (raw, peer) => this.receiveBlock(raw, peer),
       onTx: (raw, peer) => this.receiveTx(raw, peer),
@@ -177,6 +180,9 @@ export class Node {
         let b = null;
         try { b = decodeBlock(raw); } catch { /* addBlock reports it */ }
         if (b && !this.chain.dag.has(bytesToHex(b.hash))) {
+          // the cheap checks first (target, time, body hash, miner signature), so a header that costs nothing to make
+          // never reaches the 32 MiB Argon2d worker (audit NA-05); addBlock repeats them under the chain lock
+          this.chain.precheck(b);
           if (!(await this.powPool.check(b.headerRaw, b.header.target))) throw new BlockError('proof of work above target', { ban: 100 });
           powChecked = true;
         }
@@ -218,13 +224,18 @@ export class Node {
  *  short page that says the node is starting. Closed before the real server takes the port. */
 export function startingServer(node, g, o) {
   const genesis = '0x' + bytesToHex(g.hash);
+  // the same Host check and cross-origin policy as the real server (audit NA-10: DNS rebinding, any origin)
+  const allowed = o.vhosts ?? DEFAULT_VHOSTS;
+  const acao = (o.cors ?? []).includes('*') ? { 'Access-Control-Allow-Origin': '*' } : {};
   const server = http.createServer((req, res) => {
+    const hostName = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+    if (!allowed.includes('*') && !allowed.includes(hostName)) { res.writeHead(403).end('host not allowed'); return; }
     const s = node.startup ?? { replayed: 0, of: 0 };
     const body = { ok: false, starting: true, version: NODE_VERSION, chainId: Number(g.params.chainId), genesis, replayed: s.replayed, of: s.of };
     if ((req.url ?? '').startsWith('/health')) {
-      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '30', 'Access-Control-Allow-Origin': '*' }).end(JSON.stringify(body));
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '30', ...acao }).end(JSON.stringify(body));
     } else if (req.method === 'POST') {
-      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '30', 'Access-Control-Allow-Origin': '*' })
+      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '30', ...acao })
         .end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32005, message: `the node is starting: ${s.replayed} of ${s.of} stored blocks loaded; try again shortly` } }));
     } else {
       const pct = s.of ? Math.floor((100 * s.replayed) / s.of) : 100;

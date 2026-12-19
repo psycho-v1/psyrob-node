@@ -43,6 +43,18 @@ export const MSG = Object.freeze({ HELLO: 1, PING: 2, PONG: 3, GETADDR: 4, ADDR:
 const FRAME_HEADER = 9;
 const MAX_FRAME = 4 * 1024 * 1024;
 const MAX_OUTBOUND = 8, MAX_INBOUND = 64, MAX_PER_GROUP = 2, ANCHORS = 2;
+// Largest payload (bytes) and RLP item count each message type may have, checked before anything is decoded (audit
+// NA-01: a 4 MiB list of one-byte items took about 5 s of the only thread to decode). Generous: an honest node stays
+// far below both. BLOCK and TX are decoded by decodeBlock and decodeTx with their own item limits.
+const MSG_LIMITS = {
+  [MSG.HELLO]: [2_048, 16], [MSG.PING]: [256, 4], [MSG.PONG]: [256, 4], [MSG.GETADDR]: [256, 4],
+  [MSG.ADDR]: [320 * 1024, 4_100], // 1,000 addresses of [host (at most 255 bytes), port, last seen]
+  [MSG.INV]: [32 * 1024, 1_600], [MSG.GETDATA]: [32 * 1024, 1_600], // 500 entries of [kind, 32-byte hash]
+  [MSG.GETCHAIN]: [8 * 1024, 70], [MSG.CHAIN]: [32 * 1024, 520], [MSG.CERT]: [8 * 1024, 32], [MSG.SIG]: [1_024, 16],
+};
+const decodeMsg = (type, payload) => rlp.decode(payload, MSG_LIMITS[type]?.[1] ?? 16);
+// received frames not yet handled, per peer: a peer that sends faster than this node can handle is disconnected
+const MAX_QUEUED_BYTES = 64 * 1024 * 1024;
 const RATE = { [MSG.GETCHAIN]: [20, 2], [MSG.GETDATA]: [200, 50], [MSG.BLOCK]: [200, 20], [MSG.TX]: [500, 100], [MSG.INV]: [200, 50],
   [MSG.ADDR]: [5, 0.1], [MSG.GETADDR]: [3, 0.05], [MSG.PING]: [5, 1], [MSG.CERT]: [50, 5], [MSG.SIG]: [500, 50] };
 
@@ -121,6 +133,10 @@ export class Peer {
       }
       const type = this.buf.readUInt8(4), len = this.buf.readUInt32BE(5);
       if (len > MAX_FRAME) { this.misbehave(100, 'frame too large'); return; }
+      // a payload above its type's limit is refused from its header, before it is buffered or decoded (NA-01)
+      const lim = MSG_LIMITS[type];
+      if (lim && len > lim[0]) { this.misbehave(100, `message type ${type} too large (${len} bytes)`); return; }
+      if (type === MSG.TX && len > this.p2p.params.maxTxBytes + 16) { this.misbehave(100, 'transaction too large'); return; }
       if (this.buf.length < FRAME_HEADER + len) return;
       const payload = new Uint8Array(this.buf.subarray(FRAME_HEADER, FRAME_HEADER + len));
       this.buf = this.buf.subarray(FRAME_HEADER + len);
@@ -139,7 +155,10 @@ export class Peer {
       }
       // inQueue: messages received but not yet handled; while a peer has any, what we asked of it is still on its way
       this.inQueue++;
-      const run = () => { this.queue = this.queue.then(() => this.p2p.handle(this, type, payload)).catch((e) => this.misbehave(20, 'bad message: ' + e.message)).finally(() => { this.inQueue--; }); };
+      this.queuedBytes = (this.queuedBytes ?? 0) + len;
+      if (this.queuedBytes > MAX_QUEUED_BYTES) { this.p2p.log?.(`p2p: ${this.id} sent ${this.queuedBytes} bytes faster than they could be handled; closed`); this.socket.destroy(); return; }
+      // an undecodable HELLO is punished like any malformed first message (NA-01); other bad messages cost 20 points
+      const run = () => { this.queue = this.queue.then(() => this.p2p.handle(this, type, payload)).catch((e) => this.misbehave(type === MSG.HELLO ? 100 : 20, 'bad message: ' + e.message)).finally(() => { this.inQueue--; this.queuedBytes -= len; }); };
       // emulated latency (tests only): blocks are handled delayMs after arrival, in order, without holding up others
       if (type === MSG.BLOCK && this.p2p.delayMs) setTimeout(run, this.p2p.delayMs);
       else run();
@@ -249,7 +268,7 @@ export class P2P {
 
   /** An incoming WebSocket peer (GET /p2p on the HTTP port). The address is the real client's (ws.js clientIp). */
   acceptWs(req, socket, head) {
-    const host = clientIp(req.socket.remoteAddress, req.headers);
+    const host = clientIp(req.socket.remoteAddress, req.headers, !!this.behindCloudflare);
     if (this.banned(host)) { this.refuse(host, socket); return; }
     if (this.inboundCount >= MAX_INBOUND) { socket.destroy(); return; }
     const sameHost = [...this.peers].filter((p) => p.host === host).length;
@@ -375,7 +394,7 @@ export class P2P {
   async handle(peer, type, payload) {
     switch (type) {
       case MSG.HELLO: return this.onHello(peer, payload);
-      case MSG.PING: { const [n] = rlp.decode(payload); return peer.sendRlp(MSG.PONG, [n]); }
+      case MSG.PING: { const [n] = decodeMsg(type, payload); return peer.sendRlp(MSG.PONG, [n]); }
       case MSG.PONG: return;
       case MSG.GETADDR: {
         if (peer.sentAddr) return;
@@ -385,7 +404,7 @@ export class P2P {
         return peer.sendRlp(MSG.ADDR, list.slice(0, 1000));
       }
       case MSG.ADDR: {
-        const list = rlp.decode(payload);
+        const list = decodeMsg(type, payload);
         if (!Array.isArray(list) || list.length > 1000) return peer.misbehave(20, 'oversized addr');
         for (const [h, p, ls] of list) {
           const host = new TextDecoder().decode(h);
@@ -396,7 +415,7 @@ export class P2P {
         return;
       }
       case MSG.INV: {
-        const items = rlp.decode(payload);
+        const items = decodeMsg(type, payload);
         if (!Array.isArray(items) || items.length > 500) return peer.misbehave(20, 'oversized inv');
         const want = [];
         for (const [k, h] of items) {
@@ -410,7 +429,7 @@ export class P2P {
         return;
       }
       case MSG.GETDATA: {
-        const items = rlp.decode(payload);
+        const items = decodeMsg(type, payload);
         if (!Array.isArray(items) || items.length > 500) return peer.misbehave(20, 'oversized getdata');
         for (const [k, h] of items) {
           const kind = Number(rlp.decodeInt(k, 1));
@@ -423,7 +442,7 @@ export class P2P {
       case MSG.BLOCK: return this.onBlockMsg(peer, payload);
       case MSG.TX: return this.onTx?.(payload, peer);
       case MSG.GETCHAIN: {
-        const loc = rlp.decode(payload);
+        const loc = decodeMsg(type, payload);
         if (!Array.isArray(loc) || loc.length > 64) return peer.misbehave(20, 'bad locator');
         let start = 0;
         for (const h of loc) {
@@ -433,7 +452,7 @@ export class P2P {
         return peer.sendRlp(MSG.CHAIN, this.chainBatch(start).map((h) => fromHex('0x' + h)));
       }
       case MSG.CHAIN: {
-        const hashes = rlp.decode(payload);
+        const hashes = decodeMsg(type, payload);
         if (!Array.isArray(hashes) || hashes.length > 510) return peer.misbehave(20, 'oversized chain');
         const want = hashes.map(bytesToHex).filter((h) => !this.chain.dag.has(h) && !this.chain.orphans.has(h) && !this.recentlyRequested(h));
         for (let i = 0; i < want.length; i += 100) peer.sendRlp(MSG.GETDATA, want.slice(i, i + 100).map((h) => { this.markRequested(h, peer); return [rlp.int(1), fromHex('0x' + h)]; }));
@@ -445,15 +464,15 @@ export class P2P {
         if (!want.length && peer.syncMore) this.requestChain(peer, hashes.map(bytesToHex));
         return;
       }
-      case MSG.CERT: return this.onCert?.(decodeCert(rlp.decode(payload)), peer);
-      case MSG.SIG: return this.onSig?.(rlp.decode(payload), peer);
+      case MSG.CERT: return this.onCert?.(decodeCert(decodeMsg(type, payload)), peer);
+      case MSG.SIG: return this.onSig?.(decodeMsg(type, payload), peer);
       default: return peer.misbehave(10, 'unknown message ' + type);
     }
   }
 
   onHello(peer, payload) {
     if (peer.ready) return peer.misbehave(20, 'second HELLO');
-    const [ver, chainId, genesis, blueScore, tip, listenPort, nodeId, ua] = rlp.decode(payload);
+    const [ver, chainId, genesis, blueScore, tip, listenPort, nodeId, ua] = decodeMsg(MSG.HELLO, payload);
     if (Number(rlp.decodeInt(ver, 4)) !== this.params.protocolVersion) { this.log?.(`p2p: ${peer.id} speaks protocol ${rlp.decodeInt(ver, 4)}, not ${this.params.protocolVersion}; closed`); peer.socket.destroy(); return; }
     if (rlp.decodeInt(chainId, 8) !== this.params.chainId || bytesToHex(genesis) !== bytesToHex(this.genesisHash)) { peer.misbehave(100, 'other network'); return; }
     if (bytesToHex(nodeId) === bytesToHex(this.nodeId)) { // connected to ourselves

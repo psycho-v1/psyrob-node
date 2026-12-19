@@ -15,6 +15,9 @@ import { bytesToHex, concat, equals } from '../../common/bytes.js';
 const U64 = 8;
 const U256 = 32;
 const EMPTY = new Uint8Array(0);
+// RLP items a transaction may hold: 9 or 12 fields, the list and an empty access list (14 at most); the decoder stops
+// at this many, so a 128 KiB payload of one-byte items costs nothing (audit NA-01)
+export const TX_MAX_ITEMS = 32;
 
 function legacyPayload(f, chainId) {
   return rlp.encode([rlp.int(f.nonce), rlp.int(f.gasPrice), rlp.int(f.gasLimit), f.to, rlp.int(f.value), f.data, rlp.int(chainId), EMPTY, EMPTY]);
@@ -38,7 +41,7 @@ export function parseTx(raw, params) {
   if (raw.length > params.maxTxBytes) throw new Error('tx: too large');
   if (raw[0] === 2) return parseType2(raw, params);
   if (raw[0] < 0xc0) throw new Error('tx: unsupported transaction type ' + raw[0]);
-  const l = rlp.expectList(rlp.decode(raw), 'tx', 9);
+  const l = rlp.expectList(rlp.decode(raw, TX_MAX_ITEMS), 'tx', 9);
   for (let i = 0; i < 9; i++) rlp.expectBytes(l[i], 'tx field ' + i);
   const f = {
     nonce: rlp.decodeInt(l[0], U64), gasPrice: rlp.decodeInt(l[1], U256), gasLimit: rlp.decodeInt(l[2], U64),
@@ -54,7 +57,7 @@ export function parseTx(raw, params) {
 }
 
 function parseType2(raw, params) {
-  const l = rlp.expectList(rlp.decode(raw.subarray(1)), 'tx', 12);
+  const l = rlp.expectList(rlp.decode(raw.subarray(1), TX_MAX_ITEMS), 'tx', 12);
   for (const i of [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]) rlp.expectBytes(l[i], 'tx field ' + i);
   rlp.expectList(l[8], 'accessList');
   if (l[8].length !== 0) throw new Error('tx: access lists are not supported');

@@ -1,6 +1,6 @@
 {
   "name": "psyrob",
-  "version": "11.3.4",
+  "version": "11.4.0",
   "description": "PSYROB: block-DAG (GHOSTDAG) network with Argon2d CPU mining, NGO governance, contracts and explorer",
   "type": "module",
   "private": true,
@@ -20,7 +20,7 @@
     "release": "node scripts/build-release.mjs"
   },
   "engines": {
-    "node": ">=22"
+    "node": "^22.24.0 || ^24.24.0 || >=26.15.0"
   },
   "license": "MIT",
   "dependencies": {

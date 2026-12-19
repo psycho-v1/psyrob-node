@@ -108,7 +108,7 @@ function page(c) {
 const json = (res, code, x) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...HEADERS }); res.end(JSON.stringify(x)); };
 
 /** Serve the ceremony. vhosts: allowed Host headers ('*' = any). */
-export async function startPrelaunch({ ceremony, host = '127.0.0.1', port = 8770, vhosts = ['localhost', '127.0.0.1', '::1'], log = () => {} }) {
+export async function startPrelaunch({ ceremony, host = '127.0.0.1', port = 8770, vhosts = ['localhost', '127.0.0.1', '::1'], behindCloudflare = false, log = () => {} }) {
   const hits = new Map();
   const limited = (ip) => { const now = Date.now(); const h = (hits.get(ip) ?? []).filter((t) => now - t < 60_000); h.push(now); hits.set(ip, h); if (hits.size > 10_000) hits.clear(); return h.length > 30; };
   const server = http.createServer(async (req, res) => {
@@ -128,7 +128,7 @@ export async function startPrelaunch({ ceremony, host = '127.0.0.1', port = 8770
         try { return json(res, 200, { message: ceremony.message(Number(url.searchParams.get('seat')), String(url.searchParams.get('key') ?? '')) }); } catch (e) { return json(res, 400, { error: e.message }); }
       }
       if (req.method === 'POST' && p === '/api/launch/sign') {
-        if (limited(clientIp(req.socket.remoteAddress, req.headers))) return json(res, 429, { error: 'too many requests' });
+        if (limited(clientIp(req.socket.remoteAddress, req.headers, behindCloudflare))) return json(res, 429, { error: 'too many requests' });
         if (!/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))) return json(res, 415, { error: 'needs Content-Type: application/json' });
         let body = '';
         for await (const chunk of req) { body += chunk; if (body.length > 4096) return json(res, 413, { error: 'too large' }); }

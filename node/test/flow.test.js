@@ -25,7 +25,7 @@ const TO = { RoleElection: ADDR.roleElection, MinerRegistry: ADDR.minerRegistry,
 const PSY = 10n ** 18n;
 const hex = (a) => '0x' + bytesToHex(a);
 
-test('process order end to end: NGOs elected, Normal mode, committee drawn, checkpoint final and recorded', { timeout: 600_000 }, async () => {
+test('process order end to end: NGOs elected, Normal mode, committee drawn, checkpoint final and recorded', { timeout: 1_200_000 } /* 20 min: slower computers took about 11 (audit NA-11) */, async () => {
   // chain 1337 only: pools 1,000 times larger than the public networks', so one test miner can fund all the bonds
   const t = await testChain({ params: { mergesetGasLimit: 60_000_000n, blockGasLimit: 30_000_000n, poolCap: 360_000_000_000n * 10n ** 18n, maxSupply: 10n ** 30n } });
   const nonces = new Map();
