@@ -10,8 +10,8 @@ import { State, encodeLeafForTest } from '../src/state.js';
 import { buildTemplate, templateGasLimit } from '../src/template.js';
 import { signTx } from '../src/tx.js';
 import { contractCall } from '../src/evm.js';
-import { f05Active, mergesetGasLimitAt, F05_MERGESET_GAS } from '../src/rules.js';
-import { ADDR, PROTOCOL_VERSION } from '../src/params.js';
+import { f05Active, mergesetGasLimitAt, F05_MERGESET_GAS, F05_VERSION } from '../src/rules.js';
+import { ADDR, PROTOCOL_VERSION, versionNumber } from '../src/params.js';
 import { keccak256 } from '../../common/crypto.js';
 import { P2P, MSG, REQUESTS_PER_PEER } from '../src/p2p.js';
 import * as rlp from '../../common/rlp.js';
@@ -248,7 +248,7 @@ test('F-05: the 10.1.0 rules apply only once the network requires protocol 10.1.
       assert.equal((await ecrecoverGas(x, ctx)).gasUsed, on ? 6000n : 3000n, 'the view decides when ctx.f05 is not set');
     }
   });
-  assert.equal(PROTOCOL_VERSION, '10.1.0');
+  assert.ok(versionNumber(PROTOCOL_VERSION) >= F05_VERSION, 'this node implements the 10.1.0 rules');
   assert.ok(F05_MERGESET_GAS <= t.params.blockGasLimit && F05_MERGESET_GAS >= t.params.blockGasLimit, 'every valid transaction still fits a mergeset');
 });
 

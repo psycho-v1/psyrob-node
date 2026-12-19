@@ -158,31 +158,40 @@ contract RoleDrawTest is Fixture {
         roles.draw(id);
     }
 
-    function test_withdrawnTiedCandidateRemovedFirst() public {
-        // 3-way tie, one withdraws: draw between the other two
+    /// Protocol 10.2.0 (NA-22): no withdrawal once voting has closed, and the draw is over the tie as recorded.
+    function test_withdrawalAfterVotingIsRefusedAndTheDrawUsesTheRecordedTie() public {
         (uint256 id, address[] memory c) = _round(0, _counts(2, 2, 2));
         roles.finalize(id);
         vm.prank(c[1]);
+        vm.expectRevert(RoleElection.VotingOver.selector);
         roles.withdrawCandidacy(id);
         vm.roll(block.number + 31);
         bytes32 h = keccak256("w");
         _record(_seedCheckpoint(id), h);
         roles.draw(id);
-        (RoleElection.Draw memory d,) = roles.getDraw(id);
-        address[2] memory left = [c[0], c[2]];
-        assertEq(d.winner, left[roles.pick(h, id, 0, 2)]);
+        (RoleElection.Draw memory d, address[] memory tied) = roles.getDraw(id);
+        assertEq(tied.length, 3);
+        assertEq(d.winner, tied[roles.pick(h, id, 0, 3)]);
     }
 
-    function test_oneTiedCandidateLeftWinsWithoutDraw() public {
-        (uint256 id, address[] memory c) = _round(1, _counts(4, 4, type(uint256).max));
+    /// A drawn candidate who is no longer eligible leaves the role vacant: dropping out never hands the role to another
+    /// tied candidate (NA-22).
+    function test_ineligibleDrawnCandidateLeavesTheRoleVacant() public {
+        (uint256 id,) = _round(1, _counts(4, 4, type(uint256).max));
         roles.finalize(id);
-        vm.prank(c[0]);
-        roles.withdrawCandidacy(id);
-        roles.draw(id); // no seed needed
+        vm.roll(block.number + 31);
+        bytes32 h = keccak256("v");
+        (, address[] memory tied) = roles.getDraw(id);
+        address drawn = tied[roles.pick(h, id, 1, 2)];
+        // the drawn candidate became ineligible after the seed (here: registered as an NGO)
+        vm.mockCall(Addrs.NGO_REGISTRY, abi.encodeWithSignature("isNGO(address)", drawn), abi.encode(true));
+        _record(_seedCheckpoint(id), h);
+        roles.draw(id);
         (RoleElection.Draw memory d,) = roles.getDraw(id);
-        assertEq(d.sourceKind, 0);
-        assertEq(d.winner, c[1]);
-        assertTrue(roles.isRoleHolder(c[1]));
+        assertEq(d.winner, address(0));
+        assertFalse(roles.isRoleHolder(tied[0]));
+        assertFalse(roles.isRoleHolder(tied[1]));
+        assertTrue(roles.getRound(id).finalized);
     }
 
     function test_fallbackToBlockHashWhenCheckpointNeverFinalised() public {

@@ -38,7 +38,8 @@ contract AuditTest is Fixture {
         // elected (RoleElection.finalize -> _payOut); now the pay is recorded as owed and nothing reverts
         skipTime(30 days);
         roles.claimPay(0);
-        assertEq(treasury.owed(address(r)), 2_000 ether);
+        assertEq(treasury.rolePayOwed(address(r)), 2_000 ether); // kept apart from spendable PSY since 10.2.0 (NA-04)
+        assertEq(treasury.totalRolePayOwed(), 2_000 ether);
         assertEq(address(r).balance, 1_000 ether - 100 ether); // only the deposit left it
     }
 

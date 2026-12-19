@@ -14,10 +14,11 @@ import {Sys, Addrs, IDevCouncil, IFinalityCommitteeSeats} from "./Base.sol";
 /// Who: the dev council (2 of 3 council keys, through DevCouncil); after the handover also the finality committee:
 /// 14 of the current epoch's members, at least 4 of them NGOs, each sending `committeeVote` within 6 hours.
 /// Length: at most 72 hours, then it lifts by itself. Only a DAO vote (Governor, Emergency proposal) can pause for
-/// longer (up to 30 days at a time) or end a pause early. Before the handover the council can also end or renew its
-/// pauses.
+/// longer (up to 30 days at a time) or end a pause early; Emergency proposals need Normal mode, so before it only the
+/// council can end its own pauses. Before the handover the council can also renew its pauses.
 /// Limits: before the handover the council may renew its pauses (and add targets) for at most 7 days in a row, counted
-/// from the first pause of the run; then it cannot pause for 7 days after the run's planned end (unlimited
+/// from the first pause of the run; then it cannot pause for 23 days after the run's planned end (since protocol
+/// 10.2.0; 7 days before) (unlimited
 /// renewals would let two keys stop the NGO election forever and keep the council's powers). After the handover the council can start a pause at most once every 7 days, and not at all for 30 days
 /// after the DAO ended one of its pauses early. The committee cannot pause the same target again within 7 days of its
 /// last committee pause. Nothing can pause the DevVesting contracts, the Governor, the council, the upgrade registry
@@ -28,6 +29,12 @@ contract EmergencyPause is Sys {
     uint256 public constant COUNCIL_COOLDOWN = 7 days;
     uint256 public constant COUNCIL_LOCKOUT = 30 days;
     uint256 public constant COUNCIL_MAX_RUN = 7 days; // before the handover
+    /// Before the handover, the wait after a run of council pauses: at most 7 paused days in every 30 (protocol 10.2.0,
+    /// audit NA-23; it was 7 days, so two council keys could keep the network paused half of the time).
+    uint256 public constant COUNCIL_PRE_HANDOVER_COOLDOWN = 23 days;
+    /// Storage layout of this contract, as the node reads it (rules.js networkPausedUntil, slot 1). A contract update
+    /// whose code reports another number is refused by the node (audit NA-31).
+    uint256 public constant layoutVersion = 1;
     uint256 public constant COMMITTEE_VOTES = 14;
     uint256 public constant COMMITTEE_NGO_VOTES = 4;
     uint256 public constant REQUEST_TTL = 6 hours;
@@ -133,9 +140,9 @@ contract EmergencyPause is Sys {
             // inside a run: renew or add a target, but never past 7 days from the run's start
             uint256 cap = uint256(councilRunStart) + COUNCIL_MAX_RUN;
             if (until > cap) until = cap;
-            if (until <= block.timestamp) revert CouncilCooldown(uint256(councilRunEnd) + COUNCIL_COOLDOWN);
+            if (until <= block.timestamp) revert CouncilCooldown(uint256(councilRunEnd) + COUNCIL_PRE_HANDOVER_COOLDOWN);
         } else {
-            uint256 next = uint256(councilRunEnd) + COUNCIL_COOLDOWN;
+            uint256 next = uint256(councilRunEnd) + COUNCIL_PRE_HANDOVER_COOLDOWN;
             if (councilRunEnd != 0 && block.timestamp < next) revert CouncilCooldown(next);
             councilRunStart = uint64(block.timestamp);
         }

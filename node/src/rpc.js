@@ -14,7 +14,7 @@ import { effectiveGasPrice, parseTx } from './tx.js';
 import { chainMetrics } from './metrics.js';
 import { mergesetGasLimitAt } from './rules.js';
 import { EventIndex } from './eventindex.js';
-import { artifacts } from './genesis.js';
+import { currentArtifacts } from './genesis.js';
 
 /** Solutions accepted per block template. */
 const SUBMITS_PER_TEMPLATE = 4;
@@ -112,7 +112,7 @@ export class Rpc {
   /** The node's event index (eventindex.js), shared with the explorer: it also indexes logs for eth_getLogs. */
   eventIndex() {
     const n = this.node ?? (this.node = {});
-    return (n.eventIndex ??= new EventIndex(this.chain, artifacts()));
+    return (n.eventIndex ??= new EventIndex(this.chain, currentArtifacts()));
   }
 
   async handle(method, params = []) {

@@ -54,6 +54,34 @@ export const f05Active = (view) => requiredVersion(view) >= F05_VERSION;
 /** The gas budget of a chain block's whole mergeset on this state. */
 export const mergesetGasLimitAt = (view, p) => (f05Active(view) && F05_MERGESET_GAS < p.mergesetGasLimit ? F05_MERGESET_GAS : p.mergesetGasLimit);
 
+// ---- protocol 10.2.0: audit PSY-NA-2026-1218, contract fixes (DAG_SPEC.md section 17.3)
+// The dev council can approve node updates but not contract updates, and contract updates need Normal mode, which the
+// network reaches at the earliest 90 days after genesis. Protocol 10.2.0 therefore puts the fixed code of seven system
+// contracts in place itself: at the first block whose selected parent requires protocol 10.2.0 or later, before that
+// block's transactions, every contract listed in genesis/protocol-10.2.0.json whose code still has `fromCodeHash`
+// gets the new code (address, balance and storage stay; the new code only appends state). Earlier blocks replay
+// unchanged. From then on a contract update of EmergencyPause or UpgradeRegistry, whose storage the node reads
+// directly, is refused unless the new code reports the layout this node knows (audit NA-31).
+export const P1020_VERSION = versionNumber('10.2.0');
+/** Do the protocol 10.2.0 rules apply to a mergeset executed on this state (the state of its selected parent)? */
+export const p1020Active = (view) => requiredVersion(view) >= P1020_VERSION;
+let swapsCache = null;
+/** The contract code protocol 10.2.0 puts in place: [{ name, address, fromCodeHash, code, codeHash, abi }]. */
+export function protocolSwaps() {
+  if (!swapsCache) {
+    const j = JSON.parse(readResourceText('genesis/protocol-10.2.0.json'));
+    swapsCache = Object.entries(j.contracts).map(([name, c]) => {
+      const code = hexToBytes(c.code.replace(/^0x/, ''));
+      const codeHash = keccak256(code);
+      if ('0x' + bytesToHex(codeHash) !== c.codeHash) throw new Error(`protocol-10.2.0.json: ${name} code does not match its hash`);
+      return { name, address: hexToBytes(c.address.replace(/^0x/, '')), fromCodeHash: hexToBytes(c.fromCodeHash.replace(/^0x/, '')), code, codeHash, abi: c.abi };
+    });
+  }
+  return swapsCache;
+}
+/** Contracts whose storage the node reads directly, and the storage layout (layoutVersion()) it reads them with. */
+export const KNOWN_LAYOUTS = new Map([[bytesToHex(ADDR.emergencyPause), 1n], [bytesToHex(ADDR.upgradeRegistry), 1n]]);
+
 const sel = (sig) => bytesToHex(keccak256(utf8(sig)).subarray(0, 4));
 const DEV_VESTINGS = DEV_ACCOUNTS.map((a) => bytesToHex(ADDR[a.key]));
 const ANY = new Set([bytesToHex(ADDR.governor), bytesToHex(ADDR.devCouncil), bytesToHex(ADDR.upgradeRegistry), bytesToHex(ADDR.emergencyPause)]);

@@ -37,7 +37,7 @@ const DESCRIPTION = 'PSYROB node 11.1.0: cheaper state roots\nRelease: 11.1.0\nC
 
 test('protocol version: the node gates on its protocol version, not its release number', () => {
   assert.equal(OWN_VERSION, versionNumber(PROTOCOL_VERSION));
-  assert.equal(PROTOCOL_VERSION, '10.1.0', 'one minor step above UpgradeRegistry.BASE_VERSION (10.0.0): the audit F-05 gas rules');
+  assert.equal(PROTOCOL_VERSION, '10.2.0', 'two minor steps above UpgradeRegistry.BASE_VERSION (10.0.0): the audit F-05 gas rules, then the contract fixes of audit PSY-NA-2026-1218');
   assert.notEqual(OWN_VERSION, versionNumber(NODE_VERSION));
 });
 

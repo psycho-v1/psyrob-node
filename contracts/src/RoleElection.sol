@@ -78,6 +78,11 @@ contract RoleElection is Sys {
     mapping(uint256 => Draw) private _draws;
     mapping(uint256 => address[]) private _tied; // sorted by address
     mapping(uint256 => mapping(address => bool)) public withdrawn;
+    // ---- protocol 10.2.0 (audit PSY-NA-2026-1218): appended state, the storage above is unchanged
+    /// The pay rate each holder's accrued pay is counted at, until the next settlement (NA-28): a new
+    /// `rolePayPer30Days` applies from the block in which advance() sees it, after the pay earned so far is settled at
+    /// the old rate. 0 = not recorded yet (the current rate).
+    mapping(uint8 => uint256) public payRate;
 
     error NotNormalMode();
     error BadRole();
@@ -99,6 +104,8 @@ contract RoleElection is Sys {
     error NoDraw();
     error AlreadyDrawn();
     error SeedNotReady(uint256 seedBlock);
+    error VotingOver();
+    error NoHolder();
 
     event RoundOpened(uint256 indexed roundId, uint8 indexed role, uint256 opens);
     event Candidate(uint256 indexed roundId, address indexed who);
@@ -109,6 +116,7 @@ contract RoleElection is Sys {
     event DeferredPaid(address indexed who, uint256 amount);
     event NoWinner(uint256 indexed roundId, uint8 indexed role);
     event Withdrawn(uint256 indexed roundId, address indexed who);
+    event HolderRemoved(uint8 indexed role, address indexed who, bytes32 reasonHash);
     event TieRecorded(uint256 indexed roundId, uint8 indexed role, address[] tied, uint256 votes, uint256 seedBlock, bool useCheckpoint);
     event DrawFallback(uint256 indexed roundId, uint256 checkpointNotRecorded, uint256 newSeedBlock);
     /// The tie draw: election (round) ID, role, the tied candidates (sorted), their vote count, the seed source
@@ -185,6 +193,8 @@ contract RoleElection is Sys {
         Round storage r = _round(roundId);
         if (r.finalized) revert AlreadyFinalized();
         if (!isCandidate[roundId][msg.sender] || withdrawn[roundId][msg.sender]) revert NotACandidate();
+        // once voting has closed the result is known: a withdrawal then could only steer a tie draw (NA-22)
+        if (block.timestamp >= r.opens + C.ROLE_CANDIDACY + C.ROLE_VOTING) revert VotingOver();
         withdrawn[roundId][msg.sender] = true;
         emit Withdrawn(roundId, msg.sender);
     }
@@ -243,14 +253,12 @@ contract RoleElection is Sys {
         Draw storage d = _draws[roundId];
         Round storage r = _rounds[roundId];
         address[] memory tied = _tied[roundId];
-        // remove tied candidates who withdrew or became ineligible
+        // the draw is over the tied list as recorded (NA-22): a drawn candidate who is no longer eligible leaves the role
+        // vacant for a new round, so no tied candidate can change who wins by dropping out after the seed is known
         uint256 m;
         for (uint256 i; i < tied.length; ++i) if (_eligible(roundId, tied[i], r.role)) ++m;
-        address[] memory left = new address[](m);
-        m = 0;
-        for (uint256 i; i < tied.length; ++i) if (_eligible(roundId, tied[i], r.role)) left[m++] = tied[i];
-        if (left.length <= 1) {
-            _finishDraw(roundId, d, r, tied, SOURCE_NONE, 0, bytes32(0), bytes32(0), left.length == 1 ? left[0] : address(0));
+        if (m == 0) {
+            _finishDraw(roundId, d, r, tied, SOURCE_NONE, 0, bytes32(0), bytes32(0), address(0));
             return (true, false);
         }
         uint256 br = _drawBeacon[roundId];
@@ -260,7 +268,7 @@ contract RoleElection is Sys {
             _drawBeacon[roundId] = 0;
             if (b.reveals > 0) {
                 _finishDraw(roundId, d, r, tied, SOURCE_BEACON, uint64(br - 1), b.mix, keccak256(abi.encode(b.mix, roundId, r.role)),
-                    left[pick(b.mix, roundId, r.role, left.length)]);
+                    _drawn(roundId, r.role, tied, pick(b.mix, roundId, r.role, tied.length)));
                 return (true, false);
             }
             // nobody revealed: the checkpoint / block sources, from now on
@@ -287,9 +295,13 @@ contract RoleElection is Sys {
             return (false, false);
         }
         bytes32 seed = keccak256(abi.encode(h, roundId, r.role));
-        address winner = left[pick(h, roundId, r.role, left.length)];
+        address winner = _drawn(roundId, r.role, tied, pick(h, roundId, r.role, tied.length));
         _finishDraw(roundId, d, r, tied, kind, ref, h, seed, winner);
         return (true, false);
+    }
+
+    function _drawn(uint256 roundId, uint8 role, address[] memory tied, uint256 i) private view returns (address) {
+        return _eligible(roundId, tied[i], role) ? tied[i] : address(0);
     }
 
     /// The draw itself, pure so anyone can recompute it: index into the tied candidates sorted by address.
@@ -357,7 +369,7 @@ contract RoleElection is Sys {
         _holders[r.role] = Holder(winner, uint64(start), uint64(start + C.ROLE_TERM), uint64(start));
         emit RoleFilled(r.role, winner, start, start + C.ROLE_TERM);
         if (old.who != address(0) && old.termEnd > old.paidUntil) {
-            uint256 amount = _param("rolePayPer30Days") * (old.termEnd - old.paidUntil) / 30 days;
+            uint256 amount = _rateOf(r.role) * (old.termEnd - old.paidUntil) / 30 days;
             if (amount > 0) {
                 // a Treasury short of PSY must not block the handover: the pay is deferred and claimable later
                 try ITreasury(Addrs.TREASURY).payRole(old.who, amount) {
@@ -415,7 +427,7 @@ contract RoleElection is Sys {
         if (h.who == address(0)) return 0;
         uint256 end = block.timestamp < h.termEnd ? block.timestamp : h.termEnd;
         if (end <= h.paidUntil) return 0;
-        amount = _param("rolePayPer30Days") * (end - h.paidUntil) / 30 days;
+        amount = _rateOf(role) * (end - h.paidUntil) / 30 days;
         h.paidUntil = uint64(end);
         if (amount > 0) {
             ITreasury(Addrs.TREASURY).payRole(h.who, amount);
@@ -426,6 +438,17 @@ contract RoleElection is Sys {
     /// System call (every chain block): finalise rounds whose voting ended and run tie draws whose seed exists.
     function advance() external onlySystem {
         bool normal = _mode() == 1;
+        // a new pay rate: settle what each holder earned at the old one first (NA-28)
+        uint256 rate = _param("rolePayPer30Days");
+        for (uint8 role; role < ROLE_COUNT; ++role) {
+            uint256 had = payRate[role];
+            if (had == rate) continue;
+            // a paused or short Treasury must not stop the elections: the settlement waits for a later block
+            if (had != 0) {
+                try this.settleAtOldRate(role) {} catch { continue; }
+            }
+            payRate[role] = rate;
+        }
         for (uint8 role; role < ROLE_COUNT; ++role) {
             uint256 id = openRoundOf[role];
             if (id == 0) {
@@ -436,6 +459,29 @@ contract RoleElection is Sys {
             if (_drawPending[id - 1]) _tryDraw(id - 1);
             else if (block.timestamp >= _rounds[id - 1].opens + C.ROLE_CANDIDACY + C.ROLE_VOTING) finalize(id - 1);
         }
+    }
+
+    error OnlySelf();
+
+    /// Only from advance(), so a failed payment can be caught there.
+    function settleAtOldRate(uint8 role) external {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _payOut(role);
+    }
+
+    function _rateOf(uint8 role) private view returns (uint256) {
+        uint256 r = payRate[role];
+        return r != 0 ? r : _param("rolePayPer30Days");
+    }
+
+    /// A DAO vote (Ordinary proposal) ends a holder's term now: it is paid up to now and a new round opens (NA-28).
+    function removeHolder(uint8 role, bytes32 reasonHash) external onlyGovernor {
+        if (role >= ROLE_COUNT) revert BadRole();
+        Holder storage h = _holders[role];
+        if (h.who == address(0) || h.termEnd <= block.timestamp) revert NoHolder();
+        _payOut(role);
+        h.termEnd = uint64(block.timestamp);
+        emit HolderRemoved(role, h.who, reasonHash);
     }
 
     function _holdsOtherRole(address a, uint8 role) private view returns (bool) {

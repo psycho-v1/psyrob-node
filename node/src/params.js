@@ -3,7 +3,7 @@
 import { fromHex, hexToBytes } from '../../common/bytes.js';
 import { RATIO_COMPLEMENT } from './emission.js';
 
-export const NODE_VERSION = '11.4.0';
+export const NODE_VERSION = '11.5.0';
 /**
  * The consensus protocol version this node implements, as UpgradeRegistry counts node updates (BASE_VERSION 10.0.0 on
  * every fresh genesis). It is not the release number: a release that changes consensus rules raises it by one step
@@ -12,7 +12,7 @@ export const NODE_VERSION = '11.4.0';
  * stops following the chain when UpgradeRegistry requires a higher protocol version (rules.js OWN_VERSION).
  * docs/NODE-UPGRADES.md.
  */
-export const PROTOCOL_VERSION = '10.1.0'; // 10.1.0: audit F-05 gas rules (rules.js), in force once the network requires it
+export const PROTOCOL_VERSION = '10.2.0'; // 10.1.0: audit F-05 gas rules; 10.2.0: audit PSY-NA-2026-1218 contract fixes (rules.js); each in force once the network requires it
 /** The network's name on pages, in the launch ceremony and in downloads, derived from NODE_VERSION so labels cannot
  *  drift apart again. */
 export const TESTNET_MAJOR = Number(NODE_VERSION.split('.')[0]);

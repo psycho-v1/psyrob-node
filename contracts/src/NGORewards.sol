@@ -53,7 +53,9 @@ contract NGORewards is Sys {
         uint256 pool = amount + undistributed + due;
         uint256 per = pool * SCALE / n;
         accPerNGO[term] += per;
-        undistributed = pool - per * n / SCALE;
+        // the amount counted as given out is rounded up: each NGO claims the rounded-down value of its running total, and
+        // the sum of those can exceed a rounded-down count by a wei per NGO and notify, leaving the contract short (NA-03)
+        undistributed = pool - (per * n + SCALE - 1) / SCALE;
         emit Notified(term, amount, n);
     }
 

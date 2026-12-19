@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { keccak256 } from '../../common/crypto.js';
 import { bytesToHex, fromHex, toQuantity } from '../../common/bytes.js';
 import { contract, encodeParams, decodeParams } from '../../common/abicodec.js';
-import { artifacts } from './genesis.js';
+import { currentArtifacts } from './genesis.js';
 import { contractCall } from './evm.js';
 import { ADDR, DEV_ACCOUNTS, NODE_VERSION, PSY, artifactName, TESTNET_NAME, TESTNET_MAJOR, TESTNET_WALLET_NAME } from './params.js';
 import { scheduledReward, cumulative } from './emission.js';
@@ -184,7 +184,7 @@ export class Explorer {
     this.cache = new Map();
     this.chain = node.chain;
     this.p = node.params;
-    const arts = artifacts();
+    const arts = currentArtifacts();
     this.abi = {};
     this.c = {};
     const map = { GovernanceMode: 'governanceMode', Params: 'params', MinerRegistry: 'minerRegistry', NGORegistry: 'ngoRegistry', Attestation: 'attestation',
@@ -1192,7 +1192,7 @@ export class Explorer {
     });
     const ngos = (await this.ngoList()).out, now = this.now();
     const KIND = ['Ordinary', 'Treasury', 'Parameter', 'Fund', 'Removal', 'Upgrade', 'Emergency'];
-    const STATE = ['voting', 'defeated', 'queued', 'executed'];
+    const STATE = ['voting', 'defeated', 'queued', 'executed', 'cancelled'];
     const rows = d.ps.map(({ id, p, q, passes }) => `<tr><td>${id}</td><td>${T(KIND[Number(p.kind)])}</td><td>${this.addr(p.proposer)}</td><td>${psy(p.yes, 0)} / ${psy(p.no, 0)} / ${psy(p.abstain, 0)}<div class="muted">${T('{n} yes voters', { n: p.yesVoters })}</div></td>` +
       `<td>${T('yes ≥ {a} and (yes ≥ {b} or {c} yes voters)', { a: psy(q?.[0] ?? 0n, 0), b: psy(q?.[1] ?? 0n, 0), c: q?.[2] ?? 0n })}</td><td>${passes ? badge('passing', true) : badge('not passing')}</td><td>${T(STATE[Number(p.state)])}</td><td>${when(p.end)}${Number(p.eta) ? `<div class="muted">${T('executable {t}', { t: when(p.eta) })}</div>` : ''}</td></tr>`).join('');
     const prow = d.params.map(({ k, b }) => `<tr><td><code>${esc(Buffer.from(k.slice(2), 'hex').toString().replace(/\0+$/, ''))}</code></td><td>${b ? fmtParam(k, b[0]) : '–'}</td><td>${b ? T('{a} to {b}', { a: fmtParam(k, b[1]), b: fmtParam(k, b[2]) }) : ''}</td></tr>`).join('');

@@ -442,6 +442,8 @@ contract FinalityCommittee is Sys {
             w[i] = f[i].weight;
             kinds[i] = f[i].kind;
             cops[i] = _frozenOps[e][i];
+            // slashed after the freeze: no bond left, no seat (NA-14)
+            if (bonds[cand[i]].amount == 0) w[i] = 0;
             if (kinds[i] == SEAT_NGO) ++ngoCands;
             else ++minerCands;
         }
@@ -665,8 +667,14 @@ contract FinalityCommittee is Sys {
         address b = _recover(checkpointDigest(number, blockB, rootB), sigB);
         if (a != b) revert NotEquivocation();
         if (seatOf[e][a] == 0) revert NotAMember();
-        if (slashed[e][a]) revert AlreadySlashed();
+        if (slashed[e][a] || evidenceUsed[a][number]) revert AlreadySlashed();
+        evidenceUsed[a][number] = true;
         slashed[e][a] = true;
+        // the signed message names no epoch: the member also loses its seat in the committee now signing, so reporting
+        // itself under an older epoch keeps nothing (NA-13)
+        uint256 cur = currentEpoch();
+        if (cur != e && seatOf[cur][a] != 0) slashed[cur][a] = true;
+        if (lastSealedEpoch != type(uint256).max && lastSealedEpoch != e && seatOf[lastSealedEpoch][a] != 0) slashed[lastSealedEpoch][a] = true;
         Bond storage bd = bonds[a];
         uint256 amount = bd.amount;
         bd.amount = 0;
@@ -718,6 +726,9 @@ contract FinalityCommittee is Sys {
     mapping(address => uint256) public beaconCommits; // commitments made so far (the member's onion index)
     mapping(uint256 => mapping(address => bool)) public beaconRevealed; // round => member
     mapping(uint256 => mapping(address => bool)) public missedReveal; // epoch => member
+    // ---- protocol 10.2.0 (audit PSY-NA-2026-1218): appended state, the storage above is unchanged
+    /// Double-signing evidence already used, by signer and checkpoint number: one offence is punished once (NA-13).
+    mapping(address => mapping(uint256 => bool)) public evidenceUsed;
 
     error NoCommitment();
     error RevealClosed();

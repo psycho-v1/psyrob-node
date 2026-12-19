@@ -8,6 +8,7 @@ import {Attestation} from "../src/Attestation.sol";
 /// the 10 % tier), P3 (five vouchers, five declared operators) and (b) distinct approvers in the first election.
 contract SafeguardsTest is Fixture {
     function test_P1_attestationDecisionByTokenVoteNeedsTheHigherFloor() public {
+        electFirst(60); // attestation decisions by token vote need Normal mode (protocol 10.2.0, NA-20)
         voter("big", 1_000_000 ether);
         address p = voter("proposer", 10_000 ether);
         address[] memory smalls = new address[](50);
@@ -34,7 +35,7 @@ contract SafeguardsTest is Fixture {
 
     /// The 100-voter path counts only voters whose ballot weighs at least 100 PSY (minCountedVoterLock).
     function test_P1_hundredVoterPathNeedsHundredPSYPerVoter() public {
-        voter("big", 1_000_000 ether); // keeps the 10 % floor out of reach
+        voter("big", 1_000_000 ether); // keeps the 5 % floor out of reach
         address p = voter("proposer", 10_000 ether);
         address[] memory dust = new address[](100);
         address[] memory real = new address[](100);
@@ -42,15 +43,15 @@ contract SafeguardsTest is Fixture {
             dust[i] = voter(string(abi.encodePacked("dust", vm.toString(i))), 1 ether);
             real[i] = voter(string(abi.encodePacked("real", vm.toString(i))), 110 ether); // 11,000 PSY yes: over 1 %
         }
+        // a plain Ordinary proposal: since protocol 10.2.0 the voter-count path is open only to these (NA-19)
         address[] memory t = new address[](1);
-        t[0] = address(att);
+        t[0] = address(mr);
         uint256[] memory v = new uint256[](1);
         bytes[] memory d = new bytes[](1);
-        d[0] = abi.encodeCall(Attestation.governorDecide, (makeAddr("someNgo"), true));
         vm.prank(p);
-        uint256 a = gov.propose(0, t, v, d, "uphold with dust voters");
+        uint256 a = gov.propose(0, t, v, d, "with dust voters");
         vm.prank(p);
-        uint256 b = gov.propose(0, t, v, d, "uphold with real voters");
+        uint256 b = gov.propose(0, t, v, d, "with real voters");
         vm.roll(vm.getBlockNumber() + 1);
         for (uint256 i; i < 100; ++i) {
             vm.prank(dust[i]);
@@ -62,7 +63,7 @@ contract SafeguardsTest is Fixture {
         assertEq(gov.lockedYesVoters(a), 0);
         assertFalse(gov.passes(a)); // 100 yes voters, but none with 100 PSY
         assertEq(gov.lockedYesVoters(b), 100);
-        assertTrue(gov.passes(b)); // 11,000 PSY yes: far below the 10 % floor, but 100 counted voters and over 1 %
+        assertTrue(gov.passes(b)); // 11,000 PSY yes: far below the 5 % floor, but over 50 counted voters and over 1 %
     }
 
     function test_P3_fiveVouchersMustDeclareFiveOperators() public {

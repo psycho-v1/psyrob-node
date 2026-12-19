@@ -44,6 +44,9 @@ contract UpgradeRegistry is Sys {
     /// the next minor version above max(requiredVersion, BASE_VERSION): an absurd version that would halt
     /// every node needs the DAO.
     uint32 public constant BASE_VERSION = 10_000_000;
+    /// Storage layout of this contract, as the node reads it (rules.js requiredVersion, slot 4). A contract update whose
+    /// code reports another number is refused by the node (protocol 10.2.0, audit NA-31).
+    uint256 public constant layoutVersion = 1;
 
     struct Plan {
         uint8 kind;

@@ -27,6 +27,9 @@ import {Sys, Addrs, C, IVoteEscrow, INGOElection, IEmergencyPause} from "./Base.
 ///   Ordinary tier too).
 ///   The baseline counts only decided proposals whose turnout reached BASELINE_MIN_TURNOUT_BPS of the locked power at
 ///   proposal time, so spam proposals nobody votes on cannot pull it toward zero.
+///   Since protocol 10.2.0: the voter-count path is open only to plain Ordinary proposals (NA-19); attestation decisions
+///   need Normal mode (NA-20); a passed proposal expires 30 days after its timelock, and a majority of the elected NGOs
+///   can cancel it before it is executed (NA-16).
 ///   5 days of voting, then a 48-hour timelock, then anyone may execute. The Governor is the only caller allowed to
 ///   spend the Treasury, change Params, record fund approvals and decide attestation challenges by token vote.
 contract Governor is Sys {
@@ -53,7 +56,7 @@ contract Governor is Sys {
         uint256 no;
         uint256 abstain;
         uint32 yesVoters;
-        uint8 state; // 0 active, 1 defeated, 2 queued, 3 executed
+        uint8 state; // 0 active, 1 defeated, 2 queued, 3 executed, 4 cancelled by the elected NGOs
         bytes32 descriptionHash;
     }
 
@@ -84,11 +87,22 @@ contract Governor is Sys {
     error CallFailed(uint256 index, bytes ret);
     error TargetNotAllowed(uint8 kind, address target);
     error NetworkPaused();
+    error Expired(uint256 deadline);
+    error NotElectedNGO();
+    error AlreadyVetoed();
 
     event Proposed(uint256 indexed id, address indexed proposer, uint8 kind, string description);
     event Voted(uint256 indexed id, address indexed voter, uint8 support, uint256 weight);
     event Decided(uint256 indexed id, bool passed, uint256 yes, uint256 no, uint256 quorum);
     event Executed(uint256 indexed id);
+    event Vetoed(uint256 indexed id, address indexed ngo, uint256 vetoes);
+    event Cancelled(uint256 indexed id, uint256 vetoes, uint256 elected);
+
+    // ---- protocol 10.2.0 (audit PSY-NA-2026-1218): appended state, the storage above is unchanged
+    /// A passed proposal can be executed for 30 days after its timelock, then it expires (NA-16).
+    uint256 public constant EXECUTION_WINDOW = 30 days;
+    mapping(uint256 => uint256) public vetoes; // elected NGOs that asked to cancel a queued proposal (NA-16)
+    mapping(uint256 => mapping(address => bool)) public vetoedBy;
 
     receive() external payable {}
 
@@ -107,6 +121,11 @@ contract Governor is Sys {
         }
         if (_isRoleHolder(msg.sender)) revert RoleHolderCannotVote();
         if (kind != ORDINARY && _mode() != 1) revert ModeForbids();
+        // decisions on NGO attestations by token vote only in Normal mode: before it, whoever holds most of the locked
+        // PSY one block before a proposal decides alone (NA-20); an undecided challenge lapses after 14 days
+        if (kind == ORDINARY && _mode() != 1) {
+            for (uint256 i; i < targets.length; ++i) if (targets[i] == Addrs.ATTESTATION) revert ModeForbids();
+        }
         if (kind == FUND) {
             uint256 e = INGOElection(Addrs.NGO_ELECTION).electedCount();
             if (e < C.MIN_NGOS_NORMAL) revert NotEnoughNGOs(e);
@@ -200,8 +219,11 @@ contract Governor is Sys {
     function passes(uint256 id) public view returns (bool) {
         Proposal storage p = _get(id);
         (uint256 aq, uint256 fw, uint256 mv) = quorumOf(id);
-        // the voter-count path also needs a minimum yes weight: 100 wallets of 100 PSY alone no longer pass
-        bool byCount = lockedYesVoters[id] >= mv && p.yes * 10_000 >= p.totalPower * VOTER_PATH_MIN_YES_BPS;
+        // the voter-count path also needs a minimum yes weight: 100 wallets of 100 PSY alone no longer pass. It is open
+        // only to plain Ordinary proposals: addresses are free, so one holder can split 1 % of the locked PSY over 100
+        // wallets; every other kind needs the weight floor (NA-19)
+        bool byCount = p.kind == ORDINARY && !highFloor[id] && lockedYesVoters[id] >= mv
+            && p.yes * 10_000 >= p.totalPower * VOTER_PATH_MIN_YES_BPS;
         if (!(p.yes > p.no && p.yes >= aq && (p.yes >= fw || byCount))) return false;
         if (p.kind == UPGRADE) return ngoYesVoters[id] * 2 > INGOElection(Addrs.NGO_ELECTION).electedCount();
         return true;
@@ -229,7 +251,9 @@ contract Governor is Sys {
         Proposal storage p = _get(id);
         if (p.state != 2) revert NotQueued();
         if (block.timestamp < p.eta) revert Timelocked(p.eta);
+        if (block.timestamp > uint256(p.eta) + EXECUTION_WINDOW) revert Expired(uint256(p.eta) + EXECUTION_WINDOW);
         if (p.kind != ORDINARY && _mode() != 1) revert ModeForbids();
+        if (highFloor[id] && _mode() != 1) revert ModeForbids();
         if (p.kind != UPGRADE && p.kind != EMERGENCY && IEmergencyPause(Addrs.EMERGENCY_PAUSE).networkPaused()) revert NetworkPaused();
         p.state = 3;
         address[] storage t = _targets[id];
@@ -238,6 +262,23 @@ contract Governor is Sys {
             if (!ok) revert CallFailed(i, ret);
         }
         emit Executed(id);
+    }
+
+    /// An elected NGO asks to cancel a passed proposal before it is executed; a majority of the NGOs elected now
+    /// cancels it (state 4). A vote that turned out harmful can be stopped during its timelock (NA-16).
+    function veto(uint256 id) external {
+        Proposal storage p = _get(id);
+        if (p.state != 2) revert NotQueued();
+        if (!_isElected(msg.sender)) revert NotElectedNGO();
+        if (vetoedBy[id][msg.sender]) revert AlreadyVetoed();
+        vetoedBy[id][msg.sender] = true;
+        uint256 v = ++vetoes[id];
+        emit Vetoed(id, msg.sender, v);
+        uint256 elected = INGOElection(Addrs.NGO_ELECTION).electedCount();
+        if (v * 2 > elected) {
+            p.state = 4;
+            emit Cancelled(id, v, elected);
+        }
     }
 
     /// Each kind may only call its own contracts, so an Ordinary vote (lower floor) can never spend, change parameters or

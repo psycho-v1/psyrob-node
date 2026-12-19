@@ -23,7 +23,7 @@ import { parseTx } from './tx.js';
 import { runTx, skipReason, contractCall } from './evm.js';
 import { poolSubsidy } from './emission.js';
 import { ADDR, SYSTEM_ADDRESS, BURN_ADDRESS, versionText } from './params.js';
-import { pauseSkip, requiredVersion, OWN_VERSION, neverReplaceable, f05Active, mergesetGasLimitAt } from './rules.js';
+import { pauseSkip, requiredVersion, OWN_VERSION, neverReplaceable, f05Active, mergesetGasLimitAt, p1020Active, protocolSwaps, KNOWN_LAYOUTS } from './rules.js';
 import { KECCAK_EMPTY } from './state.js';
 
 const EMPTY = new Uint8Array(0);
@@ -457,6 +457,15 @@ export class Chain {
     const credit = (addr, amount) => { if (amount > 0n) { const a = view.getAccount(addr); view.setAccount(addr, { balance: a.balance + amount }); } };
     let burned = 0n;
     const fees = new Map();
+    // protocol 10.2.0 (rules.js): the fixed contract code, put in place once, before the first transactions under it
+    const p1020 = p1020Active(view);
+    if (p1020) {
+      for (const sw of protocolSwaps()) {
+        if (!equals(view.getAccount(sw.address).codeHash, sw.fromCodeHash)) continue;
+        view.setCode(sw.address, sw.code);
+        view.setAccount(sw.address, { codeHash: sw.codeHash });
+      }
+    }
     for (const xh of gd.orderedMergeset) {
       const blue = blues.has(xh);
       colours[xh] = blue ? 'blue' : 'red';
@@ -544,7 +553,13 @@ export class Chain {
       const id = bytesToBigint(w(1)), target = w(2).slice(12), impl = w(3).slice(12), codeHash = w(4);
       const code = view.getCode(impl);
       // the node itself never replaces the 12 % or the handover rule, whatever the registry says
-      const ok = code.length > 0 && equals(keccak256(code), codeHash) && !neverReplaceable(target) && !equals(view.getAccount(target).codeHash, KECCAK_EMPTY);
+      let ok = code.length > 0 && equals(keccak256(code), codeHash) && !neverReplaceable(target) && !equals(view.getAccount(target).codeHash, KECCAK_EMPTY);
+      // protocol 10.2.0: the node reads the storage of these contracts directly, so new code must keep their layout (NA-31)
+      const layout = KNOWN_LAYOUTS.get(bytesToHex(target));
+      if (ok && p1020 && layout !== undefined) {
+        const lv = await contractCall(view, p, sysCtx, { to: impl, data: abi.call('layoutVersion()'), commit: false });
+        ok = !!lv.status && lv.returnValue.length === 32 && bytesToBigint(lv.returnValue) === layout;
+      }
       if (ok) {
         view.setCode(target, code);
         view.setAccount(target, { codeHash: keccak256(code) });

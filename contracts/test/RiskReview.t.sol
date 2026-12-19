@@ -20,7 +20,7 @@ contract RiskReviewTest is Fixture {
         address p = voter("proposer", 1_000 ether);
         address late = makeAddr("late");
         vm.prank(p);
-        uint256 id = gov.propose(0, _one(address(att)), _zero(), _data(""), "x");
+        uint256 id = gov.propose(0, _one(address(mr)), _zero(), _data(""), "x"); // attestation votes need Normal mode (10.2.0)
         vm.roll(block.number + 1);
         vm.deal(late, 1_000_000 ether);
         vm.prank(late);
@@ -36,7 +36,7 @@ contract RiskReviewTest is Fixture {
         address p = voter("proposer", 1_000 ether);
         address a = voter("a", 300 ether);
         vm.prank(p);
-        uint256 id = gov.propose(0, _one(address(att)), _zero(), _data(""), "x");
+        uint256 id = gov.propose(0, _one(address(mr)), _zero(), _data(""), "x"); // attestation votes need Normal mode (10.2.0)
         vm.roll(block.number + 1);
         // more PSY locked after the snapshot does not count ...
         vm.deal(a, 500 ether);

@@ -6,7 +6,7 @@
 
 import { decodeParams } from '../../common/abicodec.js';
 import { bytesToHex } from '../../common/bytes.js';
-import { artifacts } from './genesis.js';
+import { currentArtifacts } from './genesis.js';
 import { ADDR, TESTNET_WALLET_NAME } from './params.js';
 import { EventIndex } from './eventindex.js';
 import { installTokenPages } from './explorer-tokens.js';
@@ -19,7 +19,7 @@ const PER = 25; // rows per page on list pages
 const PER_LONG = 50; // rows per page on voter, ballot, holder and mempool lists
 const MAX_PAGE = 10_000;
 const KIND = ['Ordinary', 'Treasury', 'Parameter', 'Fund', 'Removal', 'Upgrade', 'Emergency'];
-const STATE = ['voting', 'defeated', 'queued', 'executed'];
+const STATE = ['voting', 'defeated', 'queued', 'executed', 'cancelled']; // 4: cancelled by the elected NGOs (protocol 10.2.0)
 const SUPPORT = ['no', 'yes', 'abstain'];
 const ZERO = '0x0000000000000000000000000000000000000000';
 const TWO256 = 1n << 256n;
@@ -56,7 +56,7 @@ export function installPages(Explorer, H) {
   /** The event index, brought up to the current tip. serve() awaits eventsReady() first, so this is cheap. */
   P.events = function () {
     // one index per node, shared with eth_getLogs (rpc.js)
-    if (!this.eventIndex) this.eventIndex = (this.node.eventIndex ??= new EventIndex(this.chain, artifacts()));
+    if (!this.eventIndex) this.eventIndex = (this.node.eventIndex ??= new EventIndex(this.chain, currentArtifacts()));
     this.eventIndex.sync();
     return this.eventIndex;
   };
@@ -64,7 +64,7 @@ export function installPages(Explorer, H) {
   /** Catch the event index up in steps that yield (the first build after a start reads every chain block). */
   P.eventsReady = function () {
     // one index per node, shared with eth_getLogs (rpc.js)
-    if (!this.eventIndex) this.eventIndex = (this.node.eventIndex ??= new EventIndex(this.chain, artifacts()));
+    if (!this.eventIndex) this.eventIndex = (this.node.eventIndex ??= new EventIndex(this.chain, currentArtifacts()));
     return this.eventIndex.catchUp();
   };
 
@@ -119,11 +119,13 @@ export function installPages(Explorer, H) {
         p: await read('Governor', 'getProposal', [id]), actions: await read('Governor', 'actions', [id]), quorum: await read('Governor', 'quorumOf', [id]),
         passes: await read('Governor', 'passes', [id]), high: await read('Governor', 'highFloor', [id]), counted: await read('Governor', 'lockedYesVoters', [id]),
         minLock: await read('Params', 'get', [pkey('minCountedVoterLock')]), mode: Number(await read('GovernanceMode', 'mode') ?? 0n),
+        window: await read('Governor', 'EXECUTION_WINDOW'), // null before protocol 10.2.0 (no expiry then)
       };
     });
     if (!d) return null;
     const { p } = d;
     const kind = Number(p.kind), state = Number(p.state), now = this.now();
+    const p1020 = d.window !== null && d.window !== undefined;
     const lowTier = kind === 0 && !d.high;
     const [aq, fw, mv] = d.quorum ?? [0n, 0n, 0n];
     const tier = lowTier ? T('Ordinary tier: 5 % of the locked PSY at the snapshot, or 50 distinct yes voters')
@@ -137,7 +139,9 @@ export function installPages(Explorer, H) {
       return `<tr><td>${i}</td><td>${a.target}</td><td>${a.fn ? `<code>${esc(a.fn)}</code>` : `<span class="muted">${T('unknown function')}</span>`}<div>${args}</div><details><summary class="muted">${T('calldata')}</summary><code>${esc(h0x(a.raw))}</code></details></td><td>${a.value} PSY</td></tr>`;
     });
     const status = state === 0 ? (now < Number(p.end) ? T('voting until {t}', { t: when(p.end) }) : T('voting closed: anyone can count it (<code>decide</code>)'))
-      : state === 1 ? T('defeated') : state === 2 ? (now < Number(p.eta) ? T('passed; timelocked until {t}', { t: when(p.eta) }) : T('passed; the timelock is over: anyone can execute it')) : T('executed');
+      : state === 1 ? T('defeated') : state === 2 ? (now < Number(p.eta) ? T('passed; timelocked until {t}', { t: when(p.eta) })
+        : p1020 && now > Number(p.eta) + Number(d.window) ? T('expired') : T('passed; the timelock is over: anyone can execute it'))
+      : state === 4 ? T('cancelled') : T('executed');
     const ev = this.events().proposals.get(Number(id));
     const vs = ev?.votes ?? [];
     const pages = Math.max(1, Math.ceil(vs.length / PER_LONG));

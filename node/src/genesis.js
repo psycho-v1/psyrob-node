@@ -19,7 +19,7 @@ import { genesisHash, HEADER_VERSION } from '../../common/header.js';
 import * as abi from '../../common/abi.js';
 import { bytesToHex, fromHex, hexToBytes, concat, utf8 } from '../../common/bytes.js';
 import { readResourceText } from '../../common/resources.js';
-import { verifyLaunch } from './rules.js';
+import { verifyLaunch, protocolSwaps } from './rules.js';
 
 export const TREASURY_ALLOCATION = 160_000_000n * PSY;
 export const DEV_ALLOCATION = 120_000_000n * PSY;
@@ -29,6 +29,20 @@ let artifactsCache = null;
 export function artifacts() {
   if (!artifactsCache) artifactsCache = JSON.parse(readResourceText('genesis/artifacts.json')).contracts;
   return artifactsCache;
+}
+
+/**
+ * The ABIs of the system contracts as they are now: the genesis artifacts, with the ABI of every contract that protocol
+ * 10.2.0 replaces taken from genesis/protocol-10.2.0.json (a superset of the old one). For reading and decoding only:
+ * the genesis is always built from artifacts().
+ */
+let currentCache = null;
+export function currentArtifacts() {
+  if (!currentCache) {
+    currentCache = { ...artifacts() };
+    for (const s of protocolSwaps()) currentCache[s.name] = { ...currentCache[s.name], abi: s.abi };
+  }
+  return currentCache;
 }
 
 const ORDER = [

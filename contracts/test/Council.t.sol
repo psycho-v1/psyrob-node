@@ -386,13 +386,13 @@ contract CouncilTest is Fixture {
         assertEq(reason, REASON);
         skipTime(72 hours);
         assertFalse(pauser.networkPaused());
-        // the run is over: no new council pause for 7 days
+        // the run is over: no new council pause for 23 days (at most 7 paused days in 30, protocol 10.2.0, NA-23)
         vm.prank(councilKeys[0]);
         uint256 early = council.propose(3, Addrs.VOTE_ESCROW, REASON, 0);
         vm.prank(councilKeys[1]);
-        vm.expectRevert(abi.encodeWithSelector(EmergencyPause.CouncilCooldown.selector, uint256(until) + 7 days));
+        vm.expectRevert(abi.encodeWithSelector(EmergencyPause.CouncilCooldown.selector, uint256(until) + 23 days));
         council.approve(early);
-        skipTime(7 days);
+        skipTime(23 days);
 
         // a contract pause stops its user entry points; system calls and the Governor pass
         act(3, Addrs.VOTE_ESCROW, REASON, 0);
@@ -446,15 +446,21 @@ contract CouncilTest is Fixture {
         act(3, Addrs.NGO_ELECTION, REASON, 0);
         (,, until,,) = pauser.pauses(Addrs.NGO_ELECTION);
         assertEq(until, t0 + 7 days);
-        // then 7 days without any council pause
+        // then 23 days without any council pause: at most 7 paused days in every 30 (protocol 10.2.0, NA-23)
         warpTo(t0 + 7 days);
         assertFalse(pauser.networkPaused());
         vm.prank(councilKeys[0]);
         uint256 a = council.propose(3, address(0), REASON, 0);
         vm.prank(councilKeys[1]);
-        vm.expectRevert(abi.encodeWithSelector(EmergencyPause.CouncilCooldown.selector, t0 + 14 days));
+        vm.expectRevert(abi.encodeWithSelector(EmergencyPause.CouncilCooldown.selector, t0 + 30 days));
         council.approve(a);
         warpTo(t0 + 14 days);
+        vm.prank(councilKeys[0]);
+        a = council.propose(3, address(0), REASON, 0);
+        vm.prank(councilKeys[1]);
+        vm.expectRevert(abi.encodeWithSelector(EmergencyPause.CouncilCooldown.selector, t0 + 30 days));
+        council.approve(a); // the 7-day wait of 11.x and earlier is not enough any more
+        warpTo(t0 + 30 days);
         act(3, address(0), REASON, 0);
         assertTrue(pauser.networkPaused());
     }
