@@ -23,7 +23,7 @@ import { parseTx } from './tx.js';
 import { runTx, skipReason, contractCall } from './evm.js';
 import { poolSubsidy } from './emission.js';
 import { ADDR, SYSTEM_ADDRESS, BURN_ADDRESS, versionText } from './params.js';
-import { pauseSkip, requiredVersion, OWN_VERSION, neverReplaceable, f05Active, mergesetGasLimitAt, p1020Active, protocolSwaps, KNOWN_LAYOUTS } from './rules.js';
+import { pauseSkip, requiredVersion, OWN_VERSION, neverReplaceable, f05Active, mergesetGasLimitAt, p1020Active, activeSwaps, KNOWN_LAYOUTS } from './rules.js';
 import { KECCAK_EMPTY } from './state.js';
 
 const EMPTY = new Uint8Array(0);
@@ -457,14 +457,13 @@ export class Chain {
     const credit = (addr, amount) => { if (amount > 0n) { const a = view.getAccount(addr); view.setAccount(addr, { balance: a.balance + amount }); } };
     let burned = 0n;
     const fees = new Map();
-    // protocol 10.2.0 (rules.js): the fixed contract code, put in place once, before the first transactions under it
+    // protocols 10.2.0 and 10.3.0 (rules.js): the fixed contract code, put in place once, before the first transactions
+    // under each step (a contract whose code is no longer `fromCodeHash` is left alone)
     const p1020 = p1020Active(view);
-    if (p1020) {
-      for (const sw of protocolSwaps()) {
-        if (!equals(view.getAccount(sw.address).codeHash, sw.fromCodeHash)) continue;
-        view.setCode(sw.address, sw.code);
-        view.setAccount(sw.address, { codeHash: sw.codeHash });
-      }
+    for (const sw of activeSwaps(view)) {
+      if (!equals(view.getAccount(sw.address).codeHash, sw.fromCodeHash)) continue;
+      view.setCode(sw.address, sw.code);
+      view.setAccount(sw.address, { codeHash: sw.codeHash });
     }
     for (const xh of gd.orderedMergeset) {
       const blue = blues.has(xh);

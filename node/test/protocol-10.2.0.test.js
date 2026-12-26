@@ -62,8 +62,8 @@ async function harness() {
 }
 
 test('10.2.0: the swap file matches the contracts it replaces and the build', () => {
-  assert.equal(PROTOCOL_VERSION, '10.2.0');
-  assert.equal(OWN_VERSION, P1020_VERSION);
+  assert.ok(versionNumber(PROTOCOL_VERSION) >= P1020_VERSION, 'this node implements 10.2.0');
+  assert.ok(OWN_VERSION >= P1020_VERSION);
   const j = JSON.parse(fs.readFileSync(new URL('../../genesis/protocol-10.2.0.json', import.meta.url)));
   assert.equal(j.version, '10.2.0');
   assert.deepEqual(Object.keys(j.contracts).sort(), ['EmergencyPause', 'FinalityCommittee', 'Governor', 'NGORewards', 'RoleElection', 'Treasury', 'UpgradeRegistry']);

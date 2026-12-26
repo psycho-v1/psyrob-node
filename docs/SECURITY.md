@@ -197,7 +197,7 @@ Not fixed by protocol 10.2.0:
 | ID | Status | Reason |
 |---|---|---|
 | NA-24 (contract side) | Open | The node side was fixed in 11.4.0 (a fuller certificate replaces the pending one). `FinalityCommittee` still records only the signers of the first certificate recorded for a checkpoint, so a slow member can still miss its reward. No committee exists yet, so nobody is affected today; the fix needs a contract update. |
-| NA-30 | Open | A cancelled council key change can be requested again at once. `DevCouncil` can never be replaced, by design (DAG_SPEC.md 17.3), so a node update cannot change it. The other two seats must cancel each request within 48 hours; the council retires at the handover. |
+| NA-30 | Fix released in node 11.6.0 (protocol 10.3.0); in force once the council's node plan has passed its 7-day timelock | A cancelled council key change could be requested again at once. After a cancel the seat now waits 7 days before it can ask again. `DevCouncil` was meant never to change; this is a one-time exception by owner decision of 26 December 2026, with the reason in docs/DECISIONS.md (DAG_SPEC.md 17.2, 17.3). |
 | NA-25 | Accepted testnet risk (owner decision) | Same as F-02: the keys stay on one host for the testnet. |
 | NA-29 | By design | Operator labels are declared by the miners; the five-operator rule cannot detect one person behind many labels (section 4.3). |
 | NA-26, NA-27 | Open | Consensus changes (skipped transactions and block space; rehashing after a new low address); a plan is being written. |

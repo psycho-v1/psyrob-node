@@ -33,6 +33,12 @@ interface IEmergencyPauseCouncil {
 /// Handover: the node's per-block system call `advance()` retires the council the first time 60 NGOs are elected.
 /// Retirement is one-way: it never comes back, even if the NGO count drops later. After it, the only action left is
 /// an emergency pause (EmergencyPause enforces the 7-day cooldown and the 30-day lockout), and key replacement.
+///
+/// Since protocol 10.3.0 (audit PSY-NA-2026-1218, NA-30; a one-time exception to the rule that this contract is never
+/// replaced, owner decision of 26 December 2026, docs/DECISIONS.md): after the other two seats cancel a seat's key change,
+/// that seat's Dev Account wallet must wait 7 days before it can ask again. Before, it could ask again at once, so a
+/// thief holding a Dev Account wallet only had to wait until the other seats missed one 48-hour window. Nothing else
+/// changed; the new code only appends state.
 contract DevCouncil is Sys {
     uint8 public constant UPGRADE_APPROVE = 0; // arg = UpgradeRegistry plan id (node updates)
     uint8 public constant UPGRADE_CANCEL = 1; // arg = plan id
@@ -71,6 +77,11 @@ contract DevCouncil is Sys {
     Action[] private _actions;
     /// Cancel votes on a seat's pending key change (bit i = seat i voted). 
     uint8[3] public pendingKeyCancels;
+    // ---- protocol 10.3.0 (audit NA-30): appended state, the storage above is unchanged
+    /// After a cancelled key change, the wait before the seat's Dev Account wallet may ask again.
+    uint256 public constant KEY_RETRY_DELAY = 7 days;
+    /// The time from which each seat may request a key change again (0 = now).
+    uint64[3] public keyRequestAfter;
 
     error NotCouncil();
     error NotDevAccount();
@@ -84,6 +95,7 @@ contract DevCouncil is Sys {
     error Timelocked(uint256 eta);
     error BadKey();
     error NoPendingKey();
+    error KeyRequestWait(uint256 from);
 
     event Proposed(uint256 indexed id, uint8 indexed seat, uint8 kind, address target, bytes32 key, uint256 arg);
     event Approved(uint256 indexed id, uint8 indexed seat);
@@ -190,6 +202,7 @@ contract DevCouncil is Sys {
     function requestKeyChange(uint8 seat, address newKey) external {
         if (seat > 2) revert BadKey();
         if (msg.sender != devAccount[seat]) revert NotDevAccount();
+        if (block.timestamp < keyRequestAfter[seat]) revert KeyRequestWait(keyRequestAfter[seat]);
         address[3] memory ks = councilKey;
         ks[seat] = address(0);
         _checkKey(seat, newKey, ks);
@@ -212,6 +225,7 @@ contract DevCouncil is Sys {
         pendingKey[seat] = address(0);
         pendingKeyEta[seat] = 0;
         pendingKeyCancels[seat] = 0;
+        keyRequestAfter[seat] = uint64(block.timestamp + KEY_RETRY_DELAY);
         emit KeyChangeCancelled(seat, by);
     }
 

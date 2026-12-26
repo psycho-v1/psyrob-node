@@ -65,20 +65,36 @@ export const mergesetGasLimitAt = (view, p) => (f05Active(view) && F05_MERGESET_
 export const P1020_VERSION = versionNumber('10.2.0');
 /** Do the protocol 10.2.0 rules apply to a mergeset executed on this state (the state of its selected parent)? */
 export const p1020Active = (view) => requiredVersion(view) >= P1020_VERSION;
-let swapsCache = null;
-/** The contract code protocol 10.2.0 puts in place: [{ name, address, fromCodeHash, code, codeHash, abi }]. */
-export function protocolSwaps() {
-  if (!swapsCache) {
-    const j = JSON.parse(readResourceText('genesis/protocol-10.2.0.json'));
-    swapsCache = Object.entries(j.contracts).map(([name, c]) => {
+
+// ---- protocol 10.3.0: audit PSY-NA-2026-1218 NA-30, DevCouncil (DAG_SPEC.md section 17.3)
+// The same mechanism once more, for one contract the node otherwise never replaces: DevCouncil gets code in which a
+// seat whose key change the other two seats cancelled waits 7 days before it can ask again. A one-time exception,
+// decided by the owner on 26 December 2026 (docs/DECISIONS.md); `neverReplaceable` still keeps DevCouncil and the
+// DevVesting contracts out of every contract update through UpgradeRegistry.
+export const P1030_VERSION = versionNumber('10.3.0');
+/** The protocol steps that put contract code in place, in order: [version number, file]. */
+export const PROTOCOL_SWAP_STEPS = Object.freeze([[P1020_VERSION, 'genesis/protocol-10.2.0.json'], [P1030_VERSION, 'genesis/protocol-10.3.0.json']]);
+const swapsCache = new Map();
+/** The contract code one protocol step puts in place: [{ name, address, fromCodeHash, code, codeHash, abi }]. */
+export function protocolSwaps(file = 'genesis/protocol-10.2.0.json') {
+  if (!swapsCache.has(file)) {
+    const j = JSON.parse(readResourceText(file));
+    swapsCache.set(file, Object.entries(j.contracts).map(([name, c]) => {
       const code = hexToBytes(c.code.replace(/^0x/, ''));
       const codeHash = keccak256(code);
-      if ('0x' + bytesToHex(codeHash) !== c.codeHash) throw new Error(`protocol-10.2.0.json: ${name} code does not match its hash`);
+      if ('0x' + bytesToHex(codeHash) !== c.codeHash) throw new Error(`${file}: ${name} code does not match its hash`);
       return { name, address: hexToBytes(c.address.replace(/^0x/, '')), fromCodeHash: hexToBytes(c.fromCodeHash.replace(/^0x/, '')), code, codeHash, abi: c.abi };
-    });
+    }));
   }
-  return swapsCache;
+  return swapsCache.get(file);
 }
+/** The swaps of every protocol step in force on this state (the state of a mergeset's selected parent), in order. */
+export function activeSwaps(view) {
+  const v = requiredVersion(view);
+  return PROTOCOL_SWAP_STEPS.filter(([n]) => v >= n).flatMap(([, f]) => protocolSwaps(f));
+}
+/** Every swap of every step, in order (for reading and decoding: the newest ABI of each contract wins). */
+export const allSwaps = () => PROTOCOL_SWAP_STEPS.flatMap(([, f]) => protocolSwaps(f));
 /** Contracts whose storage the node reads directly, and the storage layout (layoutVersion()) it reads them with. */
 export const KNOWN_LAYOUTS = new Map([[bytesToHex(ADDR.emergencyPause), 1n], [bytesToHex(ADDR.upgradeRegistry), 1n]]);
 

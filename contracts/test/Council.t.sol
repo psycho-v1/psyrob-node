@@ -104,6 +104,42 @@ contract CouncilTest is Fixture {
         assertEq(params.get("committeeBond"), 10_000 ether);
     }
 
+    /// Audit NA-30 (protocol 10.3.0): a stolen Dev Account wallet cannot ask again right after a cancel, so it no longer
+    /// wins by asking many times until the other seats miss one 48-hour window. The wait is per seat and only follows a
+    /// cancel.
+    function test_NA30_waitAfterCancelledKeyChange() public {
+        address thiefKey = makeAddr("thiefKey");
+        for (uint256 i; i < 3; ++i) {
+            vm.prank(devAccounts[0]);
+            council.requestKeyChange(0, thiefKey);
+            vm.prank(councilKeys[1]);
+            council.cancelKeyChange(0);
+            vm.prank(councilKeys[2]);
+            council.cancelKeyChange(0);
+            assertEq(council.keyRequestAfter(0), block.timestamp + 7 days);
+            // asking again at once, or a moment before the 7 days are over, is refused
+            vm.prank(devAccounts[0]);
+            vm.expectRevert(abi.encodeWithSelector(DevCouncil.KeyRequestWait.selector, block.timestamp + 7 days));
+            council.requestKeyChange(0, thiefKey);
+            skipTime(7 days - 1);
+            vm.prank(devAccounts[0]);
+            vm.expectRevert(abi.encodeWithSelector(DevCouncil.KeyRequestWait.selector, block.timestamp + 1));
+            council.requestKeyChange(0, thiefKey);
+            skipTime(1);
+        }
+        // other seats are not held back by seat 0's cancels
+        address other = makeAddr("newKey2");
+        vm.prank(devAccounts[1]);
+        council.requestKeyChange(1, other);
+        skipTime(48 hours);
+        council.applyKeyChange(1);
+        assertEq(council.councilKey(1), other);
+        // a key change that took effect does not start a wait
+        vm.prank(devAccounts[1]);
+        council.requestKeyChange(1, councilKeys[1]);
+        assertEq(council.keyRequestAfter(1), 0);
+    }
+
     function test_keyReplacementByDevAccountWallet() public {
         address newKey = makeAddr("newKey1");
         // a thief with only the council key cannot replace it
@@ -133,6 +169,11 @@ contract CouncilTest is Fixture {
         skipTime(48 hours);
         vm.expectRevert(DevCouncil.NoPendingKey.selector);
         council.applyKeyChange(0);
+        // after a cancelled request the seat waits 7 days before it can ask again (protocol 10.3.0, NA-30)
+        vm.prank(devAccounts[0]);
+        vm.expectRevert(abi.encodeWithSelector(DevCouncil.KeyRequestWait.selector, block.timestamp - 48 hours + 7 days));
+        council.requestKeyChange(0, newKey);
+        skipTime(5 days);
         // a single cancel vote does not stop a new request from taking effect
         vm.prank(devAccounts[0]);
         council.requestKeyChange(0, newKey);

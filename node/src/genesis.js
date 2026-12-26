@@ -19,7 +19,7 @@ import { genesisHash, HEADER_VERSION } from '../../common/header.js';
 import * as abi from '../../common/abi.js';
 import { bytesToHex, fromHex, hexToBytes, concat, utf8 } from '../../common/bytes.js';
 import { readResourceText } from '../../common/resources.js';
-import { verifyLaunch, protocolSwaps } from './rules.js';
+import { verifyLaunch, allSwaps } from './rules.js';
 
 export const TREASURY_ALLOCATION = 160_000_000n * PSY;
 export const DEV_ALLOCATION = 120_000_000n * PSY;
@@ -40,7 +40,7 @@ let currentCache = null;
 export function currentArtifacts() {
   if (!currentCache) {
     currentCache = { ...artifacts() };
-    for (const s of protocolSwaps()) currentCache[s.name] = { ...currentCache[s.name], abi: s.abi };
+    for (const s of allSwaps()) currentCache[s.name] = { ...currentCache[s.name], abi: s.abi };
   }
   return currentCache;
 }
