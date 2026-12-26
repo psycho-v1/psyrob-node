@@ -152,7 +152,7 @@ const GUIDES = {
   ] },
   Treasury: { need: 'Nothing: this page only shows balances.', steps: [
     ['Read', 'Where the PSY is: the Treasury, the team vesting, the NGO pool and the committee contract.'],
-    ['Spend', 'The Treasury pays only after a Treasury proposal passes (see <a href="/governance">Vote and propose</a>).'],
+    ['Spend', 'The Treasury pays only after a Treasury proposal passes (see <a href="/governance">Vote and propose</a>), at most 1 % of its balance per proposal and 2 % in 30 days.'],
   ] },
   'Finality committee': { need: 'To serve: an elected NGO wallet or a registered miner, a bond and a node that stays online.', steps: [
     ['What it is', 'Every week 21 members (6 NGOs, 15 miners) are drawn at random. Every 30 chain blocks they sign the chain; with 15 signatures that part is final and can never be undone.'],
@@ -561,7 +561,7 @@ export class Explorer {
       challenged: ngos.filter((x) => x.kase && x.kase.challenger !== '0x0000000000000000000000000000000000000000' && !x.kase.done).map((x) => ({ address: x.address, name: x.name })),
       pausable: this.pausableTargets().map(([n, a]) => ({ name: T(n), address: a })),
     };
-    const kinds = [['signal', 'Ordinary: a decision or statement in words (no contract call)', true], ['decide', 'Ordinary: decide an attestation challenge by token vote', true],
+    const kinds = [['signal', 'Ordinary: a decision or statement in words (no contract call)', true], ['decide', 'Ordinary: decide an attestation challenge by token vote', normal],
       ['treasury', 'Treasury: pay PSY from the Treasury', normal], ['param', 'Parameter: change one parameter', normal], ['removal', 'Removal: remove an elected NGO', normal],
       ['emergency', 'Emergency: pause a contract (up to 30 days)', normal], ['fund', 'Fund: approve a volunteer-fund transfer (BNB Chain)', normal]];
     const opt = ([v, label, ok]) => `<option value="${v}"${ok ? '' : ' disabled'}>${esc(T(label))}${ok ? '' : ' · ' + esc(T('needs Normal mode'))}</option>`;
@@ -1184,7 +1184,7 @@ export class Explorer {
     const d = await this.reads(async (read) => {
       const n = Number(await read('Governor', 'proposalCount') ?? 0n);
       const ps = [];
-      for (let i = Math.max(0, n - 20); i < n; i++) ps.push({ id: i, p: await read('Governor', 'getProposal', [BigInt(i)]), q: await read('Governor', 'quorumOf', [BigInt(i)]), passes: await read('Governor', 'passes', [BigInt(i)]) });
+      for (let i = Math.max(0, n - 20); i < n; i++) ps.push({ id: i, p: await read('Governor', 'getProposal', [BigInt(i)]), q: await read('Governor', 'quorumOf', [BigInt(i)]), passes: await read('Governor', 'passes', [BigInt(i)]), high: await read('Governor', 'highFloor', [BigInt(i)]) });
       const keys = await read('Params', 'allKeys') ?? [];
       const params = [];
       for (const k of keys) params.push({ k, b: await read('Params', 'bounds', [k]) });
@@ -1193,10 +1193,12 @@ export class Explorer {
     const ngos = (await this.ngoList()).out, now = this.now();
     const KIND = ['Ordinary', 'Treasury', 'Parameter', 'Fund', 'Removal', 'Upgrade', 'Emergency'];
     const STATE = ['voting', 'defeated', 'queued', 'executed', 'cancelled'];
-    const rows = d.ps.map(({ id, p, q, passes }) => `<tr><td>${id}</td><td>${T(KIND[Number(p.kind)])}</td><td>${this.addr(p.proposer)}</td><td>${psy(p.yes, 0)} / ${psy(p.no, 0)} / ${psy(p.abstain, 0)}<div class="muted">${T('{n} yes voters', { n: p.yesVoters })}</div></td>` +
-      `<td>${T('yes ≥ {a} and (yes ≥ {b} or {c} yes voters)', { a: psy(q?.[0] ?? 0n, 0), b: psy(q?.[1] ?? 0n, 0), c: q?.[2] ?? 0n })}</td><td>${passes ? badge('passing', true) : badge('not passing')}</td><td>${T(STATE[Number(p.state)])}</td><td>${when(p.end)}${Number(p.eta) ? `<div class="muted">${T('executable {t}', { t: when(p.eta) })}</div>` : ''}</td></tr>`).join('');
+    // since protocol 10.2.0 a passed proposal expires EXECUTION_WINDOW after its timelock (audit NA-16)
+    const expired = (p) => Number(p.state) === 2 && now > Number(p.eta) + 30 * 86400;
+    const rows = d.ps.map(({ id, p, q, passes, high }) => `<tr><td>${id}</td><td>${T(KIND[Number(p.kind)])}</td><td>${this.addr(p.proposer)}</td><td>${psy(p.yes, 0)} / ${psy(p.no, 0)} / ${psy(p.abstain, 0)}<div class="muted">${T('{n} yes voters', { n: p.yesVoters })}</div></td>` +
+      `<td>${Number(p.kind) === 0 && !high ? T('yes ≥ {a} and (yes ≥ {b} or {c} yes voters)', { a: psy(q?.[0] ?? 0n, 0), b: psy(q?.[1] ?? 0n, 0), c: q?.[2] ?? 0n }) : T('yes ≥ {a} and yes ≥ {b}', { a: psy(q?.[0] ?? 0n, 0), b: psy(q?.[1] ?? 0n, 0) })}</td><td>${passes ? badge('passing', true) : badge('not passing')}</td><td>${expired(p) ? T('expired') : T(STATE[Number(p.state)])}</td><td>${when(p.end)}${Number(p.eta) ? `<div class="muted">${T('executable {t}', { t: when(p.eta) })}</div>` : ''}</td></tr>`).join('');
     const prow = d.params.map(({ k, b }) => `<tr><td><code>${esc(Buffer.from(k.slice(2), 'hex').toString().replace(/\0+$/, ''))}</code></td><td>${b ? fmtParam(k, b[0]) : '–'}</td><td>${b ? T('{a} to {b}', { a: fmtParam(k, b[1]), b: fmtParam(k, b[2]) }) : ''}</td></tr>`).join('');
-    const body = `<p class="eyebrow">${T('Proposals and voting')}</p><h1>${T('Votes count yes weight.')}</h1><p class="lead">${T('Anyone holding 0.5 % of the locked PSY can propose. A proposal passes if yes beats no, yes reaches half the recent turnout, and yes reaches the floor (5 % of locked PSY, 10 % for Treasury, parameter, fund and removal proposals) or enough people voted yes (50, or 100). Then 48 hours of timelock. A token vote that decides an attestation challenge always needs the higher floor (10 % or 100 yes voters). Where 100 yes voters are needed, only voters with at least 100 PSY in their ballot count. A ballot counts the PSY that was locked both when the proposal was made and at the ballot, so PSY locked later adds nothing. A parameter moves at most to double or half its value, once per 30 days.')}</p>` +
+    const body = `<p class="eyebrow">${T('Proposals and voting')}</p><h1>${T('Votes count yes weight.')}</h1><p class="lead">${T('Anyone holding 0.5 % of the locked PSY can propose. A proposal passes if yes beats no, yes reaches half the recent turnout, and yes reaches the floor: 5 % of locked PSY, or 10 % for Treasury, parameter, fund and removal proposals and for decisions on attestation challenges. A plain Ordinary proposal also reaches it with 50 yes voters who each have at least 100 PSY in their ballot and together at least 1 % of locked PSY. Then 48 hours of timelock; a passed proposal expires 30 days after it, and a majority of the elected NGOs can cancel it before it is executed. Attestation challenges are decided by token vote only in Normal mode. The Treasury pays at most 1 % of its balance per proposal and 2 % in 30 days. A ballot counts the PSY that was locked both when the proposal was made and at the ballot, so PSY locked later adds nothing. A parameter moves at most to double or half its value, once per 30 days.')}</p>` +
       this.walletBar() + `<div class="grid2"><div class="panel stat">${T('Locked PSY')}<strong>${psy(d.total ?? 0n, 0)}</strong></div><div class="panel stat">${T('Turnout baseline')}<strong>${psy(d.baseline ?? 0n, 0)}</strong></div><div class="panel stat">${T('Mode')}<strong>${T(MODES[d.mode])}</strong></div></div>` +
       `<div class="table-responsive"><table><thead><tr><th>#</th><th>${T('Kind')}</th><th>${T('Proposer')}</th><th>${T('Yes / no / abstain')}</th><th>${T('Needs')}</th><th>${T('Now')}</th><th>${T('State')}</th><th>${T('Voting ends')}</th></tr></thead><tbody>${rows || `<tr><td colspan="8">${T('No proposals yet.')}</td></tr>`}</tbody></table></div>` +
       '<div class="grid2 mt-3">' +
@@ -1204,7 +1206,8 @@ export class Explorer {
       this.pickForm('Governor', 'vote', 'Vote', d.ps.filter(({ p }) => Number(p.state) === 0 && Number(p.end) > now), KIND,
         [['Vote', 'select', `<option value="1">${T('Yes')}</option><option value="0">${T('No')}</option><option value="2">${T('Abstain')}</option>`]], 'No proposal is open for voting.') +
       this.pickForm('Governor', 'decide', 'Count a finished vote (anyone)', d.ps.filter(({ p }) => Number(p.state) === 0 && Number(p.end) <= now), KIND, [], 'No finished vote waits to be counted.') +
-      this.pickForm('Governor', 'execute', 'Execute after the timelock (anyone)', d.ps.filter(({ p }) => Number(p.state) === 2), KIND, [], 'No passed proposal waits to be executed.') +
+      this.pickForm('Governor', 'execute', 'Execute after the timelock (anyone)', d.ps.filter(({ p }) => Number(p.state) === 2 && !expired(p)), KIND, [], 'No passed proposal waits to be executed.') +
+      this.pickForm('Governor', 'veto', 'Elected NGO: cancel a passed proposal', d.ps.filter(({ p }) => Number(p.state) === 2 && !expired(p)), KIND, [], 'No passed proposal waits to be executed.') +
       '</div>' + this.proposalBuilder(d, ngos) +
       `<details class="mt-3"><summary class="btn btn-line">${T('Advanced: a proposal from raw calldata')}</summary><div class="grid2 mt-3">` +
       this.txForm('Governor', 'propose', 'Make a proposal', [['Kind', 'select', ['Ordinary', 'Treasury', 'Parameter', 'Fund', 'Removal of an elected NGO', 'Upgrade (UpgradeRegistry)', 'Emergency (EmergencyPause)'].map((k, i) => `<option value="${i}">${T(k)}</option>`).join('')],
@@ -1503,7 +1506,7 @@ export class Explorer {
         T('Launch ceremony: the three Dev Account holders each signed their seat with the Dev Account wallet and named a separate council key before the network started.'),
         T('Dev council: until 60 NGOs are elected for the first time, or 12 months at most, two of three council keys can approve small node updates, change the committee bond and the role candidacy deposit, and pause. Then it keeps only the emergency pause (once every 7 days). It never has access to the Treasury, balances, the 12 %, the NGO election or its rules; contract updates are the DAO\'s.'),
         T('<a href="/upgrades">Upgrades</a>: every contract or node update is submitted, approved and waits a public timelock before it takes effect. Nodes that are too old stop instead of splitting the chain.'),
-        T('<a href="/pause">Emergency pause</a>: one contract or all transactions, 72 hours at most; only the DAO can extend or end it early. Mining, votes, upgrades and the 12 % vesting continue.'),
+        T('<a href="/pause">Emergency pause</a>: one contract or all transactions, 72 hours at most. Only the DAO can extend it or end it early, once it can vote (Normal mode); before that the council ends its own pauses and can pause at most 7 days in every 30. Mining, votes, upgrades and the 12 % vesting continue.'),
         T('If fewer than 60 NGOs are elected three months after genesis, the Interim Council fallback applies; Normal mode ends only after 30 days in a row below 60 NGOs.')) +
       `<h2 class="mt-4">${T('Nodes and miners')}</h2>` +
       li(T('Nodes keep only recent blocks fully in memory, answer with their progress while they start and while they catch up, and bound every list request.'),

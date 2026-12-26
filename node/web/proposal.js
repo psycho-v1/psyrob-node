@@ -71,13 +71,13 @@ if (form) {
       if (!ngo) throw new Error(T('No NGO has an open challenge.'));
       calls = [[abis.Attestation.address, 0n, enc('Attestation', 'governorDecide', [ngo, up])]];
       words = (up ? T('Uphold the challenge against {ngo}: the NGO is rejected, its vouchers\' bonds are burned and the challenger gets the bond back.', { ngo: esc(ngo) })
-        : T('Dismiss the challenge against {ngo}: the NGO stays, the challenger\'s bond goes to its vouchers, and a new 7-day challenge window opens.', { ngo: esc(ngo) })) + ' ' + T('A token vote on a challenge needs the higher floor (10 % or 100 yes voters).');
+        : T('Dismiss the challenge against {ngo}: the NGO stays, the challenger\'s bond goes to its vouchers, and a new 7-day challenge window opens.', { ngo: esc(ngo) })) + ' ' + T('A token vote on a challenge needs Normal mode and yes votes of at least 10 % of locked PSY.');
     } else if (kind === 'treasury') {
       const to = $('pb-t-to').value.trim(), amount = psyToWei($('pb-t-amount').value), memo = $('pb-t-memo').value.trim();
       if (!isAddr(to)) throw new Error(T('not an address: {a}', { a: to }));
       if (amount === 0n) throw new Error(T('the amount must be more than 0'));
       calls = [[abis.Treasury.address, 0n, enc('Treasury', 'spend', [to, amount, memo])]];
-      words = T('Pay {n} PSY from the Treasury to {to} (memo: "{m}").', { n: fmt(amount, 4), to: esc(to), m: esc(memo) });
+      words = T('Pay {n} PSY from the Treasury to {to} (memo: "{m}").', { n: fmt(amount, 4), to: esc(to), m: esc(memo) }) + ' ' + T('The Treasury pays at most 1 % of its balance per proposal and 2 % in 30 days; a larger payment fails when it is executed.');
     } else if (kind === 'param') {
       const p = param(), v = toRaw(p, $('pb-p-value').value), cur = BigInt(p.value);
       if (v < BigInt(p.min) || v > BigInt(p.max)) throw new Error(T('outside the allowed range'));
@@ -131,9 +131,9 @@ if (form) {
         [T('Who may propose'), t ? (t.power >= t.needed && t.power > 0n
           ? T('Yes: this wallet has {p} PSY of voting power; {n} PSY (0.5 % of locked PSY) is needed.', { p: fmt(t.power), n: fmt(t.needed) })
           : T('Not yet: this wallet has {p} PSY of voting power; {n} PSY (0.5 % of locked PSY) is needed. Lock more PSY on the NGO election page.', { p: fmt(t.power), n: fmt(t.needed) })) : '–'],
-        [T('To pass'), high ? T('more yes than no, yes at least half the recent turnout, and yes at least 10 % of locked PSY (or 100 yes voters together holding at least 1 % of locked PSY)')
+        [T('To pass'), high ? T('more yes than no, yes at least half the recent turnout, and yes at least 10 % of locked PSY')
           : T('more yes than no, yes at least half the recent turnout, and yes at least 5 % of locked PSY (or 50 yes voters together holding at least 1 % of locked PSY)')],
-        [T('Timeline'), built.k === 6 ? T('2 days of voting, then it can be executed at once (no timelock).') : T('5 days of voting, then 48 hours of timelock before anyone can execute it.')],
+        [T('Timeline'), (built.k === 6 ? T('2 days of voting, then it can be executed at once (no timelock).') : T('5 days of voting, then 48 hours of timelock before anyone can execute it.')) + ' ' + T('A passed proposal can be executed for 30 days, then it expires.')],
       ];
       summary.innerHTML = `<div class="panel"><h3 class="h5">${T('Check before you sign')}</h3><table><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</tbody></table>` +
         `<details class="mt-2"><summary class="muted small">${T('Show the encoded call')}</summary><pre class="code">${esc(built.data)}</pre></details></div>`;

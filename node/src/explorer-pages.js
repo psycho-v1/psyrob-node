@@ -233,6 +233,9 @@ export function installPages(Explorer, H) {
         const o = await read(name, 'owed', [a]);
         if (o) owed.push([name, o]);
       }
+      // since protocol 10.2.0 role pay that a wallet refused is kept apart by the Treasury (audit NA-04)
+      const rp = this.c.Treasury?.codec.functions.has('rolePayOwed') ? await read('Treasury', 'rolePayOwed', [a]) : 0n;
+      if (rp) owed.push(['Treasury (role pay)', rp]);
       const term = Number(await read('NGOElection', 'currentTerm') ?? 0n);
       const claim = [];
       for (const t of [term, term - 1]) if (t >= 1) { const x = await read('NGORewards', 'claimable', [BigInt(t), a]); if (x) claim.push([t, x]); }
@@ -343,7 +346,7 @@ export function installPages(Explorer, H) {
         ['Miner', d.registered ? T('registered · {n} blue blocks in {w} weeks · operator {op}', { n: num(d.mined), w: num(d.weeks), op: `<code>${esc(String(d.operator))}</code>` }) : T('not registered')],
         ['NGO', d.ngo ? esc(T(NGO_STATUS[d.ngo] ?? '?')) + (d.elected ? ' · ' + badge('elected', true) : '') : T('not an NGO')],
         ['Active vouches', num(d.vouches)], ['Role holder', d.roleHolder ? T('yes: cannot vote while in office') : T('no')],
-        ['PSY owed to you', d.owed.length ? d.owed.map(([n, o]) => T('{a} PSY in {c}', { a: psy(o), c: esc(n) })).join('<br>') + `<div class="muted">${T('take it with <code>withdrawOwed()</code> on that contract')}</div>` : T('none')],
+        ['PSY owed to you', d.owed.length ? d.owed.map(([n, o]) => T('{a} PSY in {c}', { a: psy(o), c: esc(n) })).join('<br>') + `<div class="muted">${T('take it with <code>withdrawOwed()</code> on that contract')}${d.owed.some(([n]) => n === 'Treasury (role pay)') ? ' ' + T('(role pay: <code>withdrawRolePay()</code> on the Treasury)') : ''}</div>` : T('none')],
         ['Claimable NGO rewards', d.claim.length ? d.claim.map(([t, x]) => T('{a} PSY (term {t})', { a: psy(x), t: num(t) })).join('<br>') : T('none')],
         ['Role pay accrued', d.roles.length ? d.roles.map(([i, , amt]) => `${esc(T(ROLE_NAMES[i]))}: ${psy(amt)} PSY`).join('<br>') : T('none')],
         ['Committee bond', bondAmt > 0n ? `${psy(bondAmt)} PSY` + (unbondAt ? ' · ' + (d.lastServed && !d.retiredAt

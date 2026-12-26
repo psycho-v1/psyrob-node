@@ -20,11 +20,12 @@ A block-DAG network with CPU mining. NGOs are elected on-chain and share the emi
   - 100 NGO seats with one-year terms. The order is mine, publish and mint, attestation, election, then finality.
   - A 21-member finality committee (6 NGO seats, 15 miner seats, quorum 15, slashing for equivocation).
   - Five operational roles elected by the NGOs. Role holders cannot vote and are paid from the Treasury.
+  - Treasury: spent only by a Treasury proposal, at most 1 % of its balance per spend and 2 % per 30 days. A passed proposal expires 30 days after its timelock, and a majority of the elected NGOs can cancel it before it is executed.
   - An Interim Council fallback applies when fewer than 60 NGOs are elected after three months.
   - Launch ceremony: before the network starts, the three Dev Account holders each sign their seat with the Dev Account wallet and name a separate council key (`/launch`).
   - Dev council: until 60 NGOs are elected for the first time, or 12 months at most, two of the three council keys can approve small node updates, change the committee bond and the role candidacy deposit, and pause. Then the council keeps only the emergency pause. It never has access to the Treasury, balances, the 12 % or the NGO election and its rules.
   - Upgrades (`/upgrades`): every contract or node update is submitted, approved and waits a public timelock (7 days, 14 for node updates approved by the DAO). Contract updates need a DAO vote with a majority of the elected NGOs. A node older than an update in force stops instead of splitting the chain.
-  - Emergency pause (`/pause`): one contract or all transactions, at most 72 hours; only the DAO can extend or end it early. Mining, votes, upgrades and the 12 % vesting continue; nobody can move PSY during a network pause.
+  - Emergency pause (`/pause`): one contract or all transactions, at most 72 hours. Only the DAO can extend a pause or end it early, and the DAO can vote on it only in Normal mode (60 elected NGOs); before that the council can end its own pauses, and it can pause at most 7 days in every 30. Mining, votes, upgrades and the 12 % vesting continue; nobody can move PSY during a network pause.
 - **Finality from the start:** until the first committee is chosen, a checkpoint needs **2 of 3 dedicated keys** (they do not mine and hold no PSY), for 12 months at most; only the DAO can replace the keys (docs/dag/DAG_SPEC.md section 9.1).
 - **Safety rules** (section 18): old block data leaves memory, the node answers while it starts and syncs, never builds on blocks too old to be accepted, and bounds every list request; NGO names follow simple rules and show as unverified until attested; the miner stores its key encrypted, uses several nodes and checks every template; releases are plain, reproducible and signed (`docs/RELEASE-KEY.pem`, `scripts/verify-release.mjs`).
 - **Chain ID:** 87870. Use a new key for this network: **never reuse a key that was used on any other network**, because transactions signed with it could be replayed.
@@ -51,7 +52,7 @@ Running a node on Windows: `docs/WINDOWS-NODE.md` and `Start-PSYROB.bat`. Operat
 | `contracts/` | Solidity contracts and Foundry tests; `contracts/src/bnb/` holds the BNB Chain volunteer fund |
 | `genesis/` | contract artifacts used to build the genesis state, the genesis file, chain metadata, the genesis check and seed peers |
 | `deploy/` | how the public node is operated: systemd units, the watchdog, the pre-mining check and the launch scripts (`deploy/README.md`) |
-| `docs/` | the specification (`docs/dag/DAG_SPEC.md`), the research notes with 202 verified peer-reviewed sources (`docs/research/RESEARCH.md`), the security analysis (`docs/SECURITY.md`), the decisions (`docs/DECISIONS.md`) and the operator notes |
+| `docs/` | the specification (`docs/dag/DAG_SPEC.md`), the research notes with 202 verified peer-reviewed sources (`docs/research/RESEARCH.md`), the security analysis and the audit fixes (`docs/SECURITY.md`), the decisions (`docs/DECISIONS.md`) and the operator notes |
 
 ## Run a node
 

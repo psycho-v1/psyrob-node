@@ -166,3 +166,38 @@ Node-only fixes, no consensus change. Each one has a test in node/test/audit-202
 | NA-24 | A certificate was closed at the quorum, so later member signatures were dropped | Signatures are still collected while the certificate waits for a block, and a fuller certificate replaces the pending one (at most 21, one per member) |
 | NA-32 | Signing nodes read every fund approval again at each block | Digests are cached; final ones are never read again |
 | NA-33 | `eth_feeHistory` read the gas budget outside the chain lock | Read through `readAtTip` |
+
+## 7. Node audit of December 2026: contract fixes in protocol 10.2.0
+
+The contract findings of the same audit were kept out of public texts until the fixes were in force (owner decision,
+19 December 2026). Contract updates need a DAO vote, which needs Normal mode (60 elected NGOs), and the network is in
+Bootstrap. The fixes were therefore shipped as a node update: release 11.5.0 carries protocol 10.2.0, which puts new
+code into seven system contracts at one block (DAG_SPEC.md section 17.3, "Protocol 10.2.0"). The dev council approved
+it as node plan 2 on 19 December 2026; it came into force on 26 December 2026 at 13:47 UTC (chain block 389,995), and
+the new code runs from chain block 389,996. Address, balance and storage of each contract stayed; the new code only
+appends state, and a node checks the hash of every new code before it puts it in place. Tests:
+contracts/test/Audit2026.t.sol (each test fails when its fix is removed) and node/test/protocol-10.2.0.test.js.
+
+| ID | Finding | Fix in protocol 10.2.0 |
+|---|---|---|
+| NA-19 | One holder with 1 % of the locked PSY, split over 100 wallets of 100 PSY, met the 100-voter path of a Treasury proposal and could spend the whole Treasury | The voter-count path (50 or 100 yes voters) is open only to plain Ordinary proposals; every other kind needs the weight floor. One spend takes at most 1 % of the Treasury, and all spends together at most 2 % of the Treasury per 30 days |
+| NA-20 | In Bootstrap, whoever held the most locked PSY one block before a proposal decided NGO attestation challenges alone | Token votes that decide a challenge (Ordinary proposals calling `Attestation`) are refused, and not executed, outside Normal mode. Until then an undecided challenge lapses after 14 days, as specified (DAG_SPEC.md 18.3) |
+| NA-16 | A passed proposal never expired and could not be cancelled | A passed proposal can be executed for 30 days after its timelock, then it expires. During that time a majority of the elected NGOs can cancel it (`Governor.veto`, state "cancelled") |
+| NA-04 | The Treasury could spend PSY that it owed to role holders whose wallets had refused their pay | Refused role pay is kept as owed role pay (`Treasury.rolePayOwed`, taken with `withdrawRolePay()`), and neither a spend nor other role pay can use it |
+| NA-03 | NGO reward rounding could promise a few wei more than the contract held | The amount counted as handed out is rounded up |
+| NA-13 | Double-signing evidence was not tied to an epoch, so one offence could be reported again under another epoch, or under an older one to keep the current seat | Each piece of evidence (signer and checkpoint number) is used once, and a slashed member also loses its seat in the committee now signing |
+| NA-14 | A candidate slashed between the freeze and the seal still got a seat, without a bond | A frozen candidate without a bond at the seal has weight 0 |
+| NA-22 | A tied role candidate could withdraw after the seed was known and so change the draw | Withdrawals end when voting closes. The draw runs over the tied list as recorded, and a drawn candidate who is no longer eligible leaves the role vacant for a new round |
+| NA-28 | Role pay was recalculated for past months when the rate changed, and a role holder could not be removed | Pay earned so far is settled at the old rate before a new rate applies. An Ordinary proposal can end a holder's term (`RoleElection.removeHolder`) |
+| NA-23 | Before the handover two council keys could keep the network paused half of the time, and the README said only the DAO could end a pause early | After a run of council pauses (at most 7 days) the council must wait 23 days, so at most 7 days in every 30 are paused. The texts now say that before Normal mode only the council can end its own pauses |
+| NA-31 | A contract update with a new storage layout could stop every node, because the node reads two storage positions of `EmergencyPause` and `UpgradeRegistry` directly | Both contracts report `layoutVersion()` = 1, and a node refuses a contract update of either whose new code reports another number |
+
+Not fixed by protocol 10.2.0:
+
+| ID | Status | Reason |
+|---|---|---|
+| NA-24 (contract side) | Open | The node side was fixed in 11.4.0 (a fuller certificate replaces the pending one). `FinalityCommittee` still records only the signers of the first certificate recorded for a checkpoint, so a slow member can still miss its reward. No committee exists yet, so nobody is affected today; the fix needs a contract update. |
+| NA-30 | Open | A cancelled council key change can be requested again at once. `DevCouncil` can never be replaced, by design (DAG_SPEC.md 17.3), so a node update cannot change it. The other two seats must cancel each request within 48 hours; the council retires at the handover. |
+| NA-25 | Accepted testnet risk (owner decision) | Same as F-02: the keys stay on one host for the testnet. |
+| NA-29 | By design | Operator labels are declared by the miners; the five-operator rule cannot detect one person behind many labels (section 4.3). |
+| NA-26, NA-27 | Open | Consensus changes (skipped transactions and block space; rehashing after a new low address); a plan is being written. |
