@@ -98,6 +98,9 @@ node genesis/export-artifacts.mjs          # after changing contracts: refresh g
 
 The tests run on chain 1337 with 8 KiB Argon2d. The public chain IDs refuse such parameters.
 
+Official Bitcointalk thread: https://bitcointalk.org/index.php?topic=5604810.0
+PSYROB is a testnet. There is no mainnet. Any "PSYROB mainnet" is fake.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Third-party code keeps its own license: `third_party/argon2/LICENSE`,
